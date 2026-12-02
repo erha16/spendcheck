@@ -38,6 +38,7 @@ class TransactionCorrectionTest extends TestCase
         $original = $this->postedTransaction($finance, 'income', $originalAccount, null, '100.00');
         $originalMovement = $this->movement($original, $finance, $originalAccount, 'income', 'in', '100.00', 'income-original');
         $method = PaymentMethod::factory()->create();
+        $fund = FundSource::factory()->create();
         $this->actingAs($finance)->get(route('transactions.corrections.create', $original))
             ->assertOk()->assertSee($original->number)->assertSee('correction_reason');
 
@@ -45,6 +46,7 @@ class TransactionCorrectionTest extends TestCase
             'type' => 'income', 'occurred_at' => '2026-05-15 12:30:00', 'description' => 'Pemasukan terkoreksi',
             'responsible_user_id' => $finance->id, 'payment_method_id' => $method->id,
             'destination_cash_account_id' => $replacementAccount->id, 'income_mode' => 'direct', 'income_amount' => '125.00',
+            'fund_source_id' => $fund->id,
             'correction_reason' => 'Nilai penerimaan awal keliru.',
         ]);
 
@@ -72,6 +74,7 @@ class TransactionCorrectionTest extends TestCase
             'type' => 'income', 'occurred_at' => '2026-05-15 12:30:00', 'description' => 'Percobaan duplikat',
             'responsible_user_id' => $finance->id, 'payment_method_id' => $method->id,
             'destination_cash_account_id' => $replacementAccount->id, 'income_mode' => 'direct', 'income_amount' => '125.00',
+            'fund_source_id' => $fund->id,
             'correction_reason' => 'Percobaan koreksi berulang.',
         ])->assertForbidden();
         $this->assertDatabaseCount('transaction_revisions', 1);
@@ -98,10 +101,12 @@ class TransactionCorrectionTest extends TestCase
         $finance = $this->userWithRole('keuangan_sarpras');
         $original = $this->postedTransaction($finance, 'income', CashAccount::factory()->create(), null, '100.00');
         $method = PaymentMethod::factory()->create();
+        $fund = FundSource::factory()->create();
         $payload = [
             'type' => 'income', 'occurred_at' => now()->subDay()->format('Y-m-d H:i:s'), 'description' => 'Penerimaan baru',
             'responsible_user_id' => $finance->id, 'payment_method_id' => $method->id,
             'destination_cash_account_id' => CashAccount::factory()->create()->id, 'income_mode' => 'direct', 'income_amount' => '90.00',
+            'fund_source_id' => $fund->id,
         ];
         $this->actingAs($finance)->post(route('transactions.corrections.store', $original), $payload)->assertSessionHasErrors('correction_reason');
         $this->assertSame('posted', $original->fresh()->status);

@@ -1,0 +1,7 @@
+@extends('layouts.error')
+@section('title', 'Sesi berakhir')
+@section('code', '419')
+@section('heading', 'Sesi Anda sudah berakhir')
+@section('message', 'Masuk kembali untuk melanjutkan. Jika formulir sebelumnya belum sempat dikirim, buka kembali halaman tersebut setelah masuk.')
+@section('action-url', route('login'))
+@section('action-label', 'Masuk kembali')

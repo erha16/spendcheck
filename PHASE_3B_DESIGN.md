@@ -48,10 +48,10 @@ Cashflow menampilkan kas keluar Rp1.000.000 dan kas masuk Rp150.000 (neto kas ke
 
 ## 4. Alur bisnis
 
-1. Pemohon membuat draft berisi tujuan, penerima/penanggung jawab, kegiatan (jika ada), akun kas rencana, nominal, due date, catatan dan lampiran.
+1. Pemohon membuat draft berisi tujuan, penerima/penanggung jawab, kegiatan (jika ada), nominal, due date, catatan dan lampiran. Petugas Sarpras dan Driver tidak memilih akun kas; Keuangan Sarpras menentukan akun kas aktual saat pencairan. Akun kas rencana bersifat opsional dan hanya dapat ditentukan Keuangan Sarpras bila diperlukan.
 2. Pemohon mengajukan bon. Petugas Sarpras dan Driver hanya dapat mengelola bon yang menjadi tanggung jawabnya. Keuangan Sarpras dapat membuat pengajuan atas mandat orang lain dengan mencatat pemohon/penerima dan alasan mandat.
 3. Keuangan Sarpras memeriksa pengajuan dan dapat meminta revisi, menolak dengan alasan, atau menyetujui nominal. Persetujuan dicatat sebagai aksi tersendiri.
-4. Bon yang disetujui menunggu pencairan. Keuangan Sarpras mem-posting pencairan satu kali penuh dengan nominal persis sama dengan nilai yang disetujui. Pencairan membuat satu transaksi kas dan satu movement keluar secara atomik.
+4. Bon yang disetujui menunggu pencairan. Keuangan Sarpras memilih akun kas aktual dan mem-posting pencairan satu kali penuh dengan nominal persis sama dengan nilai yang disetujui. Pencairan membuat satu transaksi kas dan satu movement keluar secara atomik.
 5. Penerima menyusun satu atau beberapa batch pertanggungjawaban. Setiap batch berisi beberapa item pengeluaran dan bukti per item.
 6. Keuangan Sarpras memeriksa setiap item: diterima, diminta revisi, atau ditolak dengan alasan. Hanya item diterima yang diakui sebagai beban final.
 7. Pertanggungjawaban parsial diperbolehkan. Item yang belum diterima tetap menjadi bagian kewajiban penyelesaian bon. Item revisi dibuat sebagai record baru yang menaut ke item sebelumnya.
@@ -156,7 +156,7 @@ Kolom minimum:
 - ID internal, UUID public unik, nomor bon unik, status, tujuan.
 - `requested_amount`, `approved_amount`, `disbursed_amount` (nilai disbursement tercatat; bukan kolom saldo yang dapat diedit).
 - `requester_user_id`, `responsible_user_id`, `created_by`, `approved_by`, `disbursed_by`, actor/timestamp lain sesuai transisi.
-- `activity_id` nullable, `planned_cash_account_id`, `due_date`, catatan dan timestamps.
+- `activity_id` nullable, `planned_cash_account_id` nullable (opsional dan ditentukan Keuangan Sarpras), `due_date`, catatan dan timestamps.
 - Nominal diminta/disetujui positif. Satu bon hanya memiliki satu pencairan penuh; net disbursement setelah reversal harus nol atau sama dengan approved amount.
 - Satu orang boleh memiliki beberapa bon aktif. Tidak ada unique constraint satu bon aktif per orang.
 - Index status+due date, penerima+status, kegiatan+status, tanggal pengajuan+status.
@@ -311,4 +311,16 @@ Hal yang masih perlu dikonfirmasi sebelum implementasi:
 
 ## 16. Batas perubahan
 
-Dokumen rancangan ini tidak mengimplementasikan fitur aplikasi. Implementasi menunggu persetujuan rancangan dan penyelesaian asumsi yang berdampak pada alur operasional. Tidak boleh mengubah `.env`, menjalankan migrasi destruktif, atau melakukan commit/push tanpa instruksi eksplisit.
+Bagian 1–16 menjadi acuan rancangan bon operasional. Tambahan reimburse mandiri pada bagian 17 merupakan alur terpisah yang disetujui dalam permintaan implementasi ini. Asumsi tersisa pada bagian 15 tetap berlaku untuk bon. Jangan mengubah `.env`, menjalankan migrasi destruktif, atau melakukan commit/push tanpa instruksi eksplisit.
+
+## 17. Tambahan alur reimburse mandiri
+
+Alur ini mencatat pengeluaran Driver yang dibayar memakai uang pribadi terlebih dahulu. Klaim berdiri sendiri dan tidak membuat atau mengubah bon operasional.
+
+- Driver mengajukan satu atau beberapa item belanja dengan tanggal, uraian, kategori, bukti, serta rincian opsional kegiatan/vendor. Bukti disimpan privat.
+- Keuangan Sarpras memeriksa klaim; keputusan dapat disetujui, ditolak, atau meminta perbaikan. Pemohon tidak boleh memeriksa atau membayar klaim sendiri. Riwayat revisi dan alasan pemeriksaan bersifat append-only.
+- Item klaim yang disetujui menjadi beban final satu kali. Klaim yang belum disetujui tidak masuk realisasi beban.
+- Pembayaran penuh atau sebagian menghasilkan transaction `reimburse_pay` dan satu cash movement out pada akun kas yang dipilih Keuangan Sarpras. Pembayaran hanya mengurangi kewajiban; tidak menambah beban.
+- Koreksi pembayaran posted membuat cash movement reversal dan pembayaran pengganti, dengan alasan, revision, dan audit. Histori asal dipertahankan.
+- Klaim mandiri memiliki nomor dan public ID sendiri. Driver hanya melihat klaimnya; Keuangan Sarpras memeriksa dan membayar; Divisi Keuangan serta Kepala Sarpras hanya melihat laporan sesuai hak baca. Admin System tidak mendapat hak finansial otomatis.
+- Laporan memisahkan beban reimburse yang disetujui dari pembayaran kas keluar agar tidak terjadi double counting. Bukti ekspor mengikuti cakupan akses yang sama dengan laporan.

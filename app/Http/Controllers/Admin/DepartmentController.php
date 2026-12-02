@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Services\AuditLogger;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -13,11 +14,21 @@ use Illuminate\View\View;
 
 class DepartmentController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
     {
         Gate::authorize('departments.view');
 
-        return view('admin.departments.index', ['departments' => Department::withCount('users')->orderBy('name')->paginate(15)]);
+        $search = $request->string('search')->trim()->toString();
+        $departments = Department::query()
+            ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $matches) => $matches
+                ->where('code', 'like', '%'.$search.'%')
+                ->orWhere('name', 'like', '%'.$search.'%')))
+            ->withCount('users')
+            ->orderBy('name')
+            ->paginate(15)
+            ->withQueryString();
+
+        return view('admin.departments.index', compact('departments', 'search'));
     }
 
     public function create(): View

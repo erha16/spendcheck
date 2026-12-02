@@ -34,6 +34,8 @@ class AdvanceSettlementController extends Controller
             && in_array($operationalAdvance->status, [
                 OperationalAdvanceStatus::Disbursed->value,
                 OperationalAdvanceStatus::PartiallyAccounted->value,
+                OperationalAdvanceStatus::ReturnDue->value,
+                OperationalAdvanceStatus::ReimbursementDue->value,
             ], true), 404);
 
         return view('operational-advances.settlements.create', [

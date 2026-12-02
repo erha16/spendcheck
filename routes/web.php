@@ -6,17 +6,25 @@ use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\AdvanceSettlementController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\CashflowController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FinancialReportController;
 use App\Http\Controllers\OpeningBalanceController;
 use App\Http\Controllers\OperationalAdvanceCashEventController;
 use App\Http\Controllers\OperationalAdvanceController;
+use App\Http\Controllers\ReimbursementClaimController;
 use App\Http\Controllers\TransactionController;
 use App\Models\AuditLog;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
     return redirect()->route(auth()->check() ? 'dashboard' : 'login');
 })->name('home');
+
+if (app()->environment(['local', 'testing'])) {
+    Route::view('/design-system/showcase', 'design-system.showcase')->name('design-system.showcase');
+}
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
@@ -25,7 +33,9 @@ Route::middleware('guest')->group(function (): void {
 
 Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
-    Route::view('/dashboard', 'dashboard')->name('dashboard');
+    Route::get('/dashboard', DashboardController::class)->name('dashboard');
+    Route::get('/reports/financial', [FinancialReportController::class, 'index'])->name('reports.financial');
+    Route::get('/reports/financial/export/{format}', [FinancialReportController::class, 'export'])->whereIn('format', ['excel', 'pdf'])->name('reports.financial.export');
     Route::get('/transactions', [TransactionController::class, 'index'])->name('transactions.index');
     Route::get('/transactions/review', [TransactionController::class, 'reviewQueue'])->name('transactions.review-queue');
     Route::get('/transactions/create/{type?}', [TransactionController::class, 'create'])->whereIn('type', ['income', 'expense', 'transfer'])->name('transactions.create');
@@ -42,6 +52,16 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::get('/transactions/{transaction}/attachments/{attachment}/{mode?}', [TransactionController::class, 'attachment'])
         ->whereIn('mode', ['preview', 'download'])->name('transactions.attachments');
     Route::get('/cashflow', [CashflowController::class, 'index'])->name('cashflow.index');
+    Route::get('/reimbursements', [ReimbursementClaimController::class, 'index'])->name('reimbursements.index');
+    Route::get('/reimbursements/create', [ReimbursementClaimController::class, 'create'])->name('reimbursements.create');
+    Route::post('/reimbursements', [ReimbursementClaimController::class, 'store'])->name('reimbursements.store');
+    Route::get('/reimbursements/{reimbursementClaim}/revise', [ReimbursementClaimController::class, 'revise'])->name('reimbursements.revise');
+    Route::post('/reimbursements/{reimbursementClaim}/submissions', [ReimbursementClaimController::class, 'resubmit'])->name('reimbursements.submissions.store');
+    Route::post('/reimbursements/{reimbursementClaim}/review', [ReimbursementClaimController::class, 'review'])->name('reimbursements.review');
+    Route::post('/reimbursements/{reimbursementClaim}/payments', [ReimbursementClaimController::class, 'pay'])->name('reimbursements.pay');
+    Route::post('/reimbursements/{reimbursementClaim}/payments/{paymentTransaction}/corrections', [ReimbursementClaimController::class, 'correctPayment'])->name('reimbursements.payments.correct');
+    Route::get('/reimbursements/{reimbursementClaim}/attachments/{attachment}', [ReimbursementClaimController::class, 'attachment'])->name('reimbursements.attachments');
+    Route::get('/reimbursements/{reimbursementClaim}', [ReimbursementClaimController::class, 'show'])->name('reimbursements.show');
     Route::get('/operational-advances', [OperationalAdvanceController::class, 'index'])->name('operational-advances.index');
     Route::get('/operational-advances/create', [OperationalAdvanceController::class, 'create'])->name('operational-advances.create');
     Route::post('/operational-advances', [OperationalAdvanceController::class, 'store'])->name('operational-advances.store');
@@ -96,10 +116,52 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::patch('/{record}/status', 'updateStatus')->name('status.update');
             Route::delete('/{record}', 'destroy')->name('destroy');
         });
-        Route::get('/audit-logs', function () {
+        Route::get('/audit-logs', function (Request $request) {
             Gate::authorize('audit_logs.view');
 
-            return view('admin.audit-logs.index', ['auditLogs' => AuditLog::query()->with('user')->latest('created_at')->paginate(25)]);
+            $filters = $request->validate([
+                'search' => ['nullable', 'string', 'max:200'],
+                'module' => ['nullable', 'string', 'max:100'],
+                'from' => ['nullable', 'date_format:Y-m-d'],
+                'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            ]);
+            $search = trim($filters['search'] ?? '');
+            $module = $filters['module'] ?? '';
+            $from = $filters['from'] ?? '';
+            $to = $filters['to'] ?? '';
+
+            $auditLogQuery = AuditLog::query()->with('user');
+
+            if ($search !== '') {
+                $auditLogQuery->where(function ($query) use ($search): void {
+                    $query->where('action', 'like', '%'.$search.'%')
+                        ->orWhere('module', 'like', '%'.$search.'%')
+                        ->orWhere('description', 'like', '%'.$search.'%')
+                        ->orWhereHas('user', fn ($userQuery) => $userQuery->where('name', 'like', '%'.$search.'%'));
+                });
+            }
+
+            if ($module !== '') {
+                $auditLogQuery->where('module', $module);
+            }
+
+            if ($from !== '') {
+                $auditLogQuery->whereDate('created_at', '>=', $from);
+            }
+
+            if ($to !== '') {
+                $auditLogQuery->whereDate('created_at', '<=', $to);
+            }
+
+            return view('admin.audit-logs.index', [
+                'auditLogs' => $auditLogQuery->latest('created_at')->paginate(25)->withQueryString(),
+                'modules' => AuditLog::query()->select('module')->distinct()->orderBy('module')->pluck('module'),
+                'activeFilterCount' => collect([$module, $from, $to])->filter(fn (string $value): bool => $value !== '')->count(),
+                'search' => $search,
+                'module' => $module,
+                'from' => $from,
+                'to' => $to,
+            ]);
         })->name('audit-logs.index');
     });
 });

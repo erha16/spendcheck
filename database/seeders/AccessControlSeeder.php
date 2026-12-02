@@ -56,6 +56,13 @@ class AccessControlSeeder extends Seeder
         $permissionDefinitions['operational_advances.cancel_own'] = ['Batalkan draft bon sendiri', 'operational_advances'];
         $permissionDefinitions['operational_advances.manage_all'] = ['Kelola draft seluruh bon', 'operational_advances'];
         $permissionDefinitions['operational_advances.report'] = ['Lihat laporan bon operasional', 'operational_advances'];
+        $permissionDefinitions['reimbursements.view'] = ['Lihat seluruh pengajuan reimburse', 'reimbursements'];
+        $permissionDefinitions['reimbursements.view_own'] = ['Lihat pengajuan reimburse sendiri', 'reimbursements'];
+        $permissionDefinitions['reimbursements.create'] = ['Buat pengajuan reimburse', 'reimbursements'];
+        $permissionDefinitions['reimbursements.submit'] = ['Ajukan reimburse', 'reimbursements'];
+        $permissionDefinitions['reimbursements.review'] = ['Periksa pengajuan reimburse', 'reimbursements'];
+        $permissionDefinitions['reimbursements.pay'] = ['Bayar reimburse', 'reimbursements'];
+        $permissionDefinitions['reimbursements.report'] = ['Lihat laporan reimburse', 'reimbursements'];
 
         $permissions = [];
         foreach ($permissionDefinitions as $name => [$displayName, $module]) {
@@ -80,6 +87,8 @@ class AccessControlSeeder extends Seeder
                     'operational_advances.review', 'operational_advances.approve', 'operational_advances.disburse', 'operational_advances.settle',
                     'operational_advances.return', 'operational_advances.reimburse', 'operational_advances.cancel', 'operational_advances.cancel_own',
                     'operational_advances.manage_all', 'operational_advances.report',
+                    'reimbursements.view', 'reimbursements.view_own', 'reimbursements.create', 'reimbursements.submit',
+                    'reimbursements.review', 'reimbursements.pay', 'reimbursements.report',
                 ])),
                 'petugas_sarpras', 'keuangan_sarpras', 'kepala_sarpras', 'divisi_keuangan' => ['departments.view'],
                 default => [],
@@ -91,6 +100,7 @@ class AccessControlSeeder extends Seeder
                 ],
                 'driver' => [
                     'operational_advances.view_own', 'operational_advances.create', 'operational_advances.submit', 'operational_advances.cancel_own',
+                    'reimbursements.view_own', 'reimbursements.create', 'reimbursements.submit',
                 ],
                 'keuangan_sarpras' => [
                     'transactions.view', 'transactions.expense.create', 'transactions.income.create', 'transactions.transfer.create', 'transactions.manage',
@@ -99,9 +109,11 @@ class AccessControlSeeder extends Seeder
                     'operational_advances.view', 'operational_advances.create', 'operational_advances.submit', 'operational_advances.review',
                     'operational_advances.approve', 'operational_advances.disburse', 'operational_advances.settle', 'operational_advances.return',
                     'operational_advances.reimburse', 'operational_advances.cancel', 'operational_advances.manage_all', 'operational_advances.report',
+                    'reimbursements.view', 'reimbursements.review', 'reimbursements.pay', 'reimbursements.report',
                 ],
                 'kepala_sarpras', 'divisi_keuangan' => [
                     'transactions.view', 'cashflow.view', 'operational_advances.view', 'operational_advances.report',
+                    'reimbursements.view', 'reimbursements.report',
                 ],
                 default => [],
             });

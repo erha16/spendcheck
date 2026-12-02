@@ -33,7 +33,7 @@ class OperationalAdvanceWorkflow
                     'requester_user_id' => $data['requester_user_id'] ?? $actor->id,
                     'responsible_user_id' => $data['responsible_user_id'] ?? $actor->id,
                     'activity_id' => $data['activity_id'] ?? null,
-                    'planned_cash_account_id' => $data['planned_cash_account_id'],
+                    'planned_cash_account_id' => $data['planned_cash_account_id'] ?? null,
                     'due_date' => $data['due_date'],
                     'mandate_reason' => $data['mandate_reason'] ?? null,
                     'created_by' => $actor->id,
@@ -67,7 +67,9 @@ class OperationalAdvanceWorkflow
                     'requester_user_id' => $data['requester_user_id'] ?? $lockedAdvance->requester_user_id,
                     'responsible_user_id' => $data['responsible_user_id'] ?? $lockedAdvance->responsible_user_id,
                     'activity_id' => $data['activity_id'] ?? null,
-                    'planned_cash_account_id' => $data['planned_cash_account_id'],
+                    'planned_cash_account_id' => array_key_exists('planned_cash_account_id', $data)
+                        ? $data['planned_cash_account_id']
+                        : $lockedAdvance->planned_cash_account_id,
                     'due_date' => $data['due_date'],
                     'mandate_reason' => $data['mandate_reason'] ?? null,
                 ])->save();

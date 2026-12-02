@@ -1,0 +1,7 @@
+@extends('layouts.error')
+@section('title', 'Terjadi kendala')
+@section('code', '500')
+@section('heading', 'Halaman belum dapat dimuat')
+@section('message', 'Terjadi kendala saat memproses permintaan. Coba lagi beberapa saat lagi atau kembali ke halaman utama.')
+@section('action-url', route('home'))
+@section('action-label', 'Kembali ke halaman utama')

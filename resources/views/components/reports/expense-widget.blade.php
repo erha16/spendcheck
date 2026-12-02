@@ -1,0 +1,20 @@
+@props(['expenses', 'rupiah'])
+
+<x-report-section widget="expenses" title="Pengeluaran aktual" description="Mencakup transaksi, belanja bon, dan reimburse yang disetujui. Pembayaran kas tidak dihitung sebagai beban kedua.">
+        <div class="grid gap-3 p-3 2xl:hidden sm:p-4">
+            @forelse($expenses as $row)
+                @php($sourceLabel = $row->source_type === 'expense' ? 'Transaksi' : ($row->source_type === 'reimbursement' ? 'Reimburse mandiri' : ($row->source_type === 'advance_adjustment' ? 'Koreksi bon' : 'Bon')))
+                <article class="rounded-2xl border border-slate-200 p-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0"><p class="text-xs font-medium text-slate-500">{{ $sourceLabel }} · {{ \Carbon\CarbonImmutable::parse($row->report_date)->locale('id')->translatedFormat('d M Y') }}</p><p class="mt-1 break-words font-semibold text-slate-900">{{ $row->source_number }}</p><p class="mt-1 break-words text-sm text-slate-600">{{ $row->description }}</p></div>
+                        <p class="shrink-0 text-right text-sm font-semibold tabular-nums text-slate-900">{{ $rupiah($row->amount) }}<span class="mt-1 block text-xs font-normal text-slate-500">Realisasi</span></p>
+                    </div>
+                    <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs"><div><dt class="text-slate-500">Orang</dt><dd class="mt-0.5 break-words font-medium text-slate-800">{{ $row->person_name ?? '—' }}</dd></div><div><dt class="text-slate-500">Kategori</dt><dd class="mt-0.5 break-words font-medium text-slate-800">{{ $row->category_name ?? 'Tanpa kategori' }}@if($row->subcategory_name)<span class="block font-normal text-slate-500">{{ $row->subcategory_name }}</span>@endif</dd></div><div class="col-span-2"><dt class="text-slate-500">Kegiatan</dt><dd class="mt-0.5 break-words font-medium text-slate-800">{{ $row->activity_name ?? '—' }}</dd></div></dl>
+                </article>
+            @empty
+                <p class="rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">Tidak ada realisasi beban sah sesuai filter.</p>
+            @endforelse
+        </div>
+        <div class="hidden 2xl:block overflow-x-auto" role="region" aria-label="Tabel pengeluaran aktual" tabindex="0"><table class="min-w-[1100px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="whitespace-nowrap px-4 py-3">Tanggal</th><th class="whitespace-nowrap px-4 py-3">Sumber</th><th class="whitespace-nowrap px-4 py-3">Referensi / uraian</th><th class="whitespace-nowrap px-4 py-3">Orang</th><th class="whitespace-nowrap px-4 py-3">Kategori</th><th class="whitespace-nowrap px-4 py-3">Kegiatan</th><th class="whitespace-nowrap px-4 py-3 text-right">Realisasi</th></tr></thead><tbody class="divide-y divide-slate-100">@forelse($expenses as $row)<tr><td class="whitespace-nowrap px-4 py-3">{{ \Carbon\CarbonImmutable::parse($row->report_date)->locale('id')->translatedFormat('d M Y') }}</td><td class="px-4 py-3">{{ $row->source_type === 'expense' ? 'Transaksi' : ($row->source_type === 'reimbursement' ? 'Reimburse mandiri' : ($row->source_type === 'advance_adjustment' ? 'Koreksi bon' : 'Bon')) }}</td><td class="px-4 py-3"><span class="font-medium">{{ $row->source_number }}</span><span class="block max-w-md truncate text-xs text-slate-500">{{ $row->description }}</span></td><td class="px-4 py-3">{{ $row->person_name ?? '—' }}</td><td class="px-4 py-3">{{ $row->category_name ?? 'Tanpa kategori' }}<span class="block text-xs text-slate-500">{{ $row->subcategory_name ?? '' }}</span></td><td class="px-4 py-3">{{ $row->activity_name ?? '—' }}</td><td class="whitespace-nowrap px-4 py-3 text-right font-medium">{{ $rupiah($row->amount) }}</td></tr>@empty<tr><td colspan="7" class="px-4 py-8 text-center text-slate-500">Tidak ada realisasi beban sah sesuai filter.</td></tr>@endforelse</tbody></table></div>
+        <x-slot:footer>{{ $expenses->links() }}</x-slot:footer>
+    </x-report-section>

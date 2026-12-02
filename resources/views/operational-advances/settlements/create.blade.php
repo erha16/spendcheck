@@ -1,120 +1,137 @@
 @extends('layouts.app')
 
-@section('title', 'Ajukan pertanggungjawaban')
-@section('breadcrumb', 'Bon operasional / '.$advance->number.' / Pertanggungjawaban')
+@section('title', 'Laporan belanja bon')
+@section('breadcrumb', 'Bon operasional / '.$advance->number.' / Laporan belanja')
 
 @section('content')
-    <div class="mx-auto max-w-5xl">
-        <a href="{{ route('operational-advances.show', $advance) }}" class="text-sm font-medium text-emerald-800 underline">Kembali ke bon</a>
-        <h1 class="mt-3 text-3xl font-semibold tracking-tight">Ajukan pertanggungjawaban</h1>
-        <p class="mt-2 text-sm text-slate-600">{{ $advance->number }} · Pengeluaran diterima menjadi beban final tanpa membuat arus kas baru.</p>
+    @php
+        $settlementItems = old('items');
+        if (! is_array($settlementItems) || $settlementItems === []) {
+            $settlementItems = [['occurred_at' => now()->subDay()->format('Y-m-d\\TH:i')]];
+        }
+        $maxOccurredAt = now()->format('Y-m-d\\TH:i');
+    @endphp
 
-        <form method="POST" action="{{ route('operational-advances.settlements.store', $advance) }}" enctype="multipart/form-data" class="mt-6 space-y-5">
+    <div class="mx-auto max-w-3xl">
+        <a href="{{ route('operational-advances.show', $advance) }}" class="inline-flex min-h-11 items-center text-sm font-medium text-success-text underline">Kembali ke bon</a>
+        <h1 class="mt-2 text-3xl font-semibold tracking-tight">Laporkan penggunaan bon</h1>
+        <p class="mt-1 text-sm font-medium text-slate-600">{{ $advance->number }}</p>
+
+        <form method="POST" action="{{ route('operational-advances.settlements.store', $advance) }}" enctype="multipart/form-data" data-custom-selects data-custom-date-pickers class="mt-5 space-y-4 pb-[calc(9rem+env(safe-area-inset-bottom))] lg:pb-0">
             @csrf
-            <input type="hidden" name="submission_key" value="{{ $submissionKey }}">
-            <div id="settlement-items" class="space-y-4">
-                <fieldset class="settlement-item rounded-xl border border-slate-200 bg-white p-5" data-index="0">
-                    <legend class="px-2 text-lg font-semibold">Item pengeluaran</legend>
-                    <div class="grid gap-4 md:grid-cols-2">
-                        <label class="block text-sm font-medium">Tanggal pengeluaran
-                            <input type="datetime-local" name="items[0][occurred_at]" value="{{ old('items.0.occurred_at', now()->subDay()->format('Y-m-d\\TH:i')) }}" max="{{ now()->format('Y-m-d\\TH:i') }}" required class="mt-1 w-full rounded-lg border-slate-300 text-sm">
-                        </label>
-                        <label class="block text-sm font-medium">Nominal (Rp)
-                            <input name="items[0][amount]" inputmode="decimal" value="{{ old('items.0.amount') }}" required class="mt-1 w-full rounded-lg border-slate-300 text-sm">
-                        </label>
-                        <label class="block text-sm font-medium md:col-span-2">Deskripsi
-                            <textarea name="items[0][description]" required rows="2" class="mt-1 w-full rounded-lg border-slate-300 text-sm">{{ old('items.0.description') }}</textarea>
-                        </label>
-                        <label class="block text-sm font-medium">Kategori
-                            <select name="items[0][category_id]" data-category required class="mt-1 w-full rounded-lg border-slate-300 text-sm">
-                                <option value="">Pilih kategori</option>
-                                @foreach($categories as $category)
-                                    <option value="{{ $category->id }}">{{ $category->name }}</option>
-                                @endforeach
-                            </select>
-                        </label>
-                        <label class="block text-sm font-medium">Subkategori
-                            <select name="items[0][subcategory_id]" data-subcategory class="mt-1 w-full rounded-lg border-slate-300 text-sm">
-                                <option value="">Pilih subkategori jika tersedia</option>
-                                @foreach($categories as $category)
-                                    @foreach($category->subcategories as $subcategory)
-                                        <option value="{{ $subcategory->id }}" data-category-id="{{ $category->id }}">{{ $subcategory->name }}</option>
-                                    @endforeach
-                                @endforeach
-                            </select>
-                        </label>
-                        <label class="block text-sm font-medium md:col-span-2">Kegiatan (opsional)
-                            <select name="items[0][activity_id]" class="mt-1 w-full rounded-lg border-slate-300 text-sm">
-                                <option value="">Tanpa kegiatan khusus</option>
-                                @foreach($activities as $activity)
-                                    <option value="{{ $activity->id }}">{{ $activity->name }}</option>
-                                @endforeach
-                            </select>
-                        </label>
-                        <label class="block text-sm font-medium md:col-span-2">Bukti (JPG, PNG, PDF, HEIC; maks. 10 MB per file)
-                            <input type="file" name="items[0][attachments][]" multiple required accept=".jpg,.jpeg,.png,.pdf,.heic" class="mt-1 block w-full text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:font-medium file:text-emerald-900">
-                        </label>
-                    </div>
-                </fieldset>
+            <input type="hidden" name="submission_key" value="{{ old('submission_key', $submissionKey) }}">
+            @if($errors->any())
+                <div role="alert" class="rounded-xl border border-danger-border-subtle bg-danger-soft p-4 text-sm text-danger-text">
+                    <p class="font-semibold">Periksa kembali rincian belanja.</p>
+                    <ul class="mt-2 list-inside list-disc space-y-1">@foreach($errors->all() as $message)<li>{{ $message }}</li>@endforeach</ul>
+                    <p class="mt-2 text-xs">Bukti perlu dipilih ulang setelah formulir dikirim kembali.</p>
+                </div>
+            @endif
+            <div id="settlement-items" class="space-y-2">
+                @foreach($settlementItems as $index => $settlementItem)
+                    @include('operational-advances.settlements.item', ['index' => $index, 'item' => $settlementItem, 'number' => $loop->iteration])
+                @endforeach
             </div>
-
-            <div class="flex flex-wrap justify-between gap-3">
-                <button type="button" id="add-settlement-item" class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold">Tambah item</button>
-                <button class="rounded-lg bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white">Ajukan batch</button>
+            <template id="settlement-item-template">@include('operational-advances.settlements.item', ['index' => '__INDEX__', 'item' => [], 'number' => '__NUMBER__'])</template>
+            <div class="flex flex-col-reverse gap-2 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <button type="button" id="add-settlement-item" class="min-h-11 rounded-xl border border-border-control bg-surface px-4 text-sm font-semibold text-text-secondary hover:bg-surface-sunken">+ Tambah belanja</button>
+                <button type="submit" class="app-quick-action justify-center">Kirim laporan</button>
             </div>
-            <p class="text-xs text-slate-500">Setiap item dan bukti disimpan sebagai histori. Hanya item yang diterima Keuangan Sarpras dihitung sebagai beban final.</p>
         </form>
     </div>
-
-    <template id="settlement-item-template">
-        <fieldset class="settlement-item rounded-xl border border-slate-200 bg-white p-5" data-index="__INDEX__">
-            <legend class="flex w-full items-center justify-between px-2 text-lg font-semibold"><span>Item pengeluaran</span><button type="button" class="remove-settlement-item text-sm font-medium text-red-800 underline">Hapus item</button></legend>
-            <div class="grid gap-4 md:grid-cols-2">
-                <label class="block text-sm font-medium">Tanggal pengeluaran<input type="datetime-local" name="items[__INDEX__][occurred_at]" max="{{ now()->format('Y-m-d\\TH:i') }}" required class="mt-1 w-full rounded-lg border-slate-300 text-sm"></label>
-                <label class="block text-sm font-medium">Nominal (Rp)<input name="items[__INDEX__][amount]" inputmode="decimal" required class="mt-1 w-full rounded-lg border-slate-300 text-sm"></label>
-                <label class="block text-sm font-medium md:col-span-2">Deskripsi<textarea name="items[__INDEX__][description]" required rows="2" class="mt-1 w-full rounded-lg border-slate-300 text-sm"></textarea></label>
-                <label class="block text-sm font-medium">Kategori
-                    <select name="items[__INDEX__][category_id]" data-category required class="mt-1 w-full rounded-lg border-slate-300 text-sm"><option value="">Pilih kategori</option>@foreach($categories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</select>
-                </label>
-                <label class="block text-sm font-medium">Subkategori
-                    <select name="items[__INDEX__][subcategory_id]" data-subcategory class="mt-1 w-full rounded-lg border-slate-300 text-sm"><option value="">Pilih subkategori jika tersedia</option>@foreach($categories as $category)@foreach($category->subcategories as $subcategory)<option value="{{ $subcategory->id }}" data-category-id="{{ $category->id }}">{{ $subcategory->name }}</option>@endforeach @endforeach</select>
-                </label>
-                <label class="block text-sm font-medium md:col-span-2">Kegiatan (opsional)
-                    <select name="items[__INDEX__][activity_id]" class="mt-1 w-full rounded-lg border-slate-300 text-sm"><option value="">Tanpa kegiatan khusus</option>@foreach($activities as $activity)<option value="{{ $activity->id }}">{{ $activity->name }}</option>@endforeach</select>
-                </label>
-                <label class="block text-sm font-medium md:col-span-2">Bukti (JPG, PNG, PDF, HEIC; maks. 10 MB per file)<input type="file" name="items[__INDEX__][attachments][]" multiple required accept=".jpg,.jpeg,.png,.pdf,.heic" class="mt-1 block w-full text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:font-medium file:text-emerald-900"></label>
-            </div>
-        </fieldset>
-    </template>
 
     <script>
         (() => {
             const list = document.getElementById('settlement-items');
             const template = document.getElementById('settlement-item-template');
-            let nextIndex = list.querySelectorAll('.settlement-item').length;
+            if (!list || !template) return;
+            const itemRows = () => [...list.querySelectorAll('[data-settlement-item]')];
+            const currentIndices = [...list.querySelectorAll('[data-settlement-item] [name]')]
+                .map((field) => Number(/items\[(\d+)\]/.exec(field.name)?.[1] ?? -1));
+            let nextIndex = Math.max(-1, ...currentIndices) + 1;
 
-            document.getElementById('add-settlement-item').addEventListener('click', () => {
-                const html = template.innerHTML.replaceAll('__INDEX__', String(nextIndex++));
+            const updateSummary = (item, index) => {
+                const description = item.querySelector('[data-summary-description]')?.value.trim();
+                const amount = item.querySelector('[data-summary-amount]')?.value.trim();
+                const date = item.querySelector('[data-transaction-datetime]')?.value;
+                const category = item.querySelector('[data-summary-category]');
+                const subcategory = item.querySelector('[data-subcategory]');
+                const meta = [
+                    date ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(date)) : null,
+                    category?.selectedOptions[0]?.value ? category.selectedOptions[0].textContent.trim() : null,
+                    subcategory?.selectedOptions[0]?.value ? subcategory.selectedOptions[0].textContent.trim() : null,
+                ].filter(Boolean);
+                item.querySelector('[data-item-title]').textContent = description || `Belanja ${index + 1}`;
+                item.querySelector('[data-item-meta]').textContent = meta.join(' · ') || 'Tanggal dan kategori belum diisi';
+                item.querySelector('[data-item-amount]').textContent = amount ? `Rp ${amount}` : 'Belum diisi';
+            };
+
+            const filterSubcategories = (item) => {
+                const category = item.querySelector('[data-category]');
+                const select = item.querySelector('[data-subcategory]');
+                const field = item.querySelector('[data-subcategory-field]');
+                if (!category || !select || !field) return;
+                const matchingOptions = [...select.options].filter((option) => option.value && option.dataset.categoryId === category.value);
+                select.required = matchingOptions.length > 0;
+                field.hidden = matchingOptions.length === 0;
+                [...select.options].forEach((option) => {
+                    if (!option.value) return;
+                    const matches = option.dataset.categoryId === category.value;
+                    option.hidden = !matches;
+                    option.disabled = !matches;
+                    if (!matches && option.selected) select.value = '';
+                });
+            };
+
+            const connectItem = (item) => {
+                item.addEventListener('input', () => updateSummary(item, itemRows().indexOf(item)));
+                item.addEventListener('change', () => {
+                    filterSubcategories(item);
+                    updateSummary(item, itemRows().indexOf(item));
+                });
+                item.addEventListener('toggle', () => {
+                    if (item.open) itemRows().filter((other) => other !== item).forEach((other) => other.removeAttribute('open'));
+                });
+                filterSubcategories(item);
+            };
+
+            const renumber = () => itemRows().forEach((item, index, rows) => {
+                item.querySelector('[data-item-number]').value = String(index + 1);
+                item.querySelectorAll('[name]').forEach((field) => {
+                    field.name = field.name.replace(/items\[[^\]]+\]/, `items[${index}]`);
+                });
+                item.querySelector('[data-remove-settlement-item]')?.toggleAttribute('hidden', rows.length === 1);
+                updateSummary(item, index);
+            });
+
+            itemRows().forEach(connectItem);
+            renumber();
+
+            document.getElementById('add-settlement-item')?.addEventListener('click', () => {
+                const index = nextIndex++;
+                const html = template.innerHTML.replaceAll('__INDEX__', String(index)).replaceAll('__NUMBER__', String(itemRows().length + 1));
                 list.insertAdjacentHTML('beforeend', html);
+                const item = list.lastElementChild;
+                itemRows().filter((other) => other !== item).forEach((other) => other.removeAttribute('open'));
+                item.setAttribute('open', '');
+                connectItem(item);
+                renumber();
+                document.dispatchEvent(new CustomEvent('spendcheck:initialize-date-pickers', { detail: { root: item } }));
+                document.dispatchEvent(new CustomEvent('spendcheck:initialize-money-inputs', { detail: { root: item } }));
+                item.querySelector('[data-transaction-date-picker] button')?.focus();
             });
 
             list.addEventListener('click', (event) => {
-                if (event.target.closest('.remove-settlement-item')) {
-                    event.target.closest('.settlement-item').remove();
-                }
-            });
-
-            list.addEventListener('change', (event) => {
-                if (!event.target.matches('[data-category]')) {
-                    return;
-                }
-
-                const item = event.target.closest('.settlement-item');
-                const subcategory = item.querySelector('[data-subcategory]');
-                subcategory.value = '';
-                Array.from(subcategory.options).forEach((option) => {
-                    option.hidden = option.value !== '' && option.dataset.categoryId !== event.target.value;
-                });
+                const remove = event.target.closest('[data-remove-settlement-item]');
+                if (!remove) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const rows = itemRows();
+                const removedIndex = rows.indexOf(remove.closest('[data-settlement-item]'));
+                rows[removedIndex]?.remove();
+                renumber();
+                const remaining = itemRows();
+                if (remaining.length) remaining[Math.max(0, removedIndex - 1)]?.setAttribute('open', '');
             });
         })();
     </script>

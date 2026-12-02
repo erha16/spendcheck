@@ -1,0 +1,7 @@
+@extends('layouts.error')
+@section('title', 'Akses tidak tersedia')
+@section('code', '403')
+@section('heading', 'Anda tidak memiliki akses ke halaman ini')
+@section('message', 'Akun Anda tidak memiliki izin untuk membuka halaman tersebut. Kembali ke halaman sebelumnya atau hubungi administrator bila Anda memerlukan akses.')
+@section('action-url', route('home'))
+@section('action-label', 'Kembali ke halaman utama')

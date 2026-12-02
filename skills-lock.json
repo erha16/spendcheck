@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "skills": {
+    "context7-mcp": {
+      "source": "upstash/context7",
+      "commit": "51ccead2e791f5276438e7483903351785074cec",
+      "sourceType": "github",
+      "skillPath": "skills/context7-mcp/SKILL.md",
+      "computedHash": "8105830ecd307bf52bb7174e42a67a629cdb85a378d6e092145c8d5b8c7ab400"
+    },
+    "find-skills": {
+      "source": "vercel-labs/skills",
+      "commit": "6de9f49a6025650df82d05dabae7a0a5c3f254ad",
+      "sourceType": "github",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "computedHash": "7bc223e2aafbdbf6e50ea243ba6ef67fe432bb069ab439fea0390795dac0bf7f"
+    },
+    "frontend-design": {
+      "source": "anthropics/skills",
+      "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "sourceType": "github",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c"
+    }
+  }
+}

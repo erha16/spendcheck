@@ -43,7 +43,12 @@ class SaveOperationalAdvanceRequest extends FormRequest
             'responsible_user_id' => [$canCreateForOthers ? 'sometimes' : 'prohibited', 'integer', Rule::exists('users', 'id')->where('is_active', true)],
             'mandate_reason' => [$mandated ? 'required' : 'nullable', 'string', 'max:5000'],
             'activity_id' => ['nullable', 'integer', Rule::exists('activities', 'id')->where('is_active', true)],
-            'planned_cash_account_id' => ['required', 'integer', Rule::exists('cash_accounts', 'id')->where('is_active', true)],
+            'planned_cash_account_id' => [
+                $canCreateForOthers ? 'nullable' : 'prohibited',
+                'nullable',
+                'integer',
+                Rule::exists('cash_accounts', 'id')->where('is_active', true),
+            ],
             'due_date' => ['required', 'date'],
             'attachments' => ['nullable', 'array'],
             'attachments.*' => ['file', 'mimes:jpg,jpeg,png,pdf,heic', 'extensions:jpg,jpeg,png,pdf,heic', 'max:10240'],
@@ -55,11 +60,22 @@ class SaveOperationalAdvanceRequest extends FormRequest
     {
         return [
             'purpose.required' => 'Tujuan bon wajib diisi.',
+            'purpose.max' => 'Tujuan bon maksimal 5000 karakter.',
             'requested_amount.required' => 'Nominal yang diajukan wajib diisi.',
+            'requested_amount.numeric' => 'Nominal harus berupa angka.',
             'requested_amount.regex' => 'Nominal harus positif dan maksimal dua angka desimal.',
+            'requested_amount.gt' => 'Nominal yang diajukan harus lebih dari Rp 0.',
+            'requester_user_id.exists' => 'Pemohon harus merupakan pengguna aktif.',
+            'responsible_user_id.exists' => 'Penerima harus merupakan pengguna aktif.',
             'mandate_reason.required' => 'Alasan mandat wajib diisi untuk pengajuan atas nama pengguna lain.',
-            'planned_cash_account_id.required' => 'Akun kas rencana wajib dipilih.',
+            'mandate_reason.max' => 'Alasan mandat maksimal 5000 karakter.',
+            'activity_id.exists' => 'Kegiatan yang dipilih sudah tidak aktif atau tidak tersedia.',
+            'planned_cash_account_id.exists' => 'Akun kas rencana harus merupakan akun aktif.',
             'due_date.required' => 'Tanggal pertanggungjawaban wajib diisi.',
+            'due_date.date' => 'Tanggal pertanggungjawaban tidak valid.',
+            'attachments.array' => 'Daftar lampiran tidak valid.',
+            'attachments.*.mimes' => 'Lampiran harus berupa JPG, PNG, PDF, atau HEIC.',
+            'attachments.*.extensions' => 'Ekstensi lampiran tidak sesuai dengan isi file.',
             'attachments.*.max' => 'Ukuran setiap lampiran maksimal 10 MB.',
         ];
     }

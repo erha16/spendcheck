@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\OperationalAdvanceNumberGenerator;
 use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
 use Database\Factories\OperationalAdvanceFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
@@ -154,6 +155,19 @@ class OperationalAdvance extends Model
     public function isParticipant(User $user): bool
     {
         return $this->requester_user_id === $user->id || $this->responsible_user_id === $user->id;
+    }
+
+    public function overdueDaysAt(CarbonImmutable $instant): int
+    {
+        if ($this->due_date === null) {
+            return 0;
+        }
+
+        $timezone = 'Asia/Jakarta';
+        $dueDate = CarbonImmutable::parse($this->due_date->toDateString(), $timezone);
+        $today = $instant->setTimezone($timezone)->startOfDay();
+
+        return $dueDate->lessThan($today) ? (int) $dueDate->diffInDays($today) : 0;
     }
 
     public function getRouteKeyName(): string

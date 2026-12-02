@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -33,7 +34,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OperationalAdvanceController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, AdvanceSettlementWorkflow $settlementWorkflow): View
     {
         $user = $request->user();
         Gate::authorize($user->can('operational_advances.view') ? 'operational_advances.view' : 'operational_advances.view_own');
@@ -41,12 +42,22 @@ class OperationalAdvanceController extends Controller
         $filters = $request->validate([
             'status' => ['nullable', 'string', Rule::in(array_map(fn (OperationalAdvanceStatus $status): string => $status->value, OperationalAdvanceStatus::cases()))],
             'search' => ['nullable', 'string', 'max:120'],
+            'person_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'activity_id' => ['nullable', 'integer', 'exists:activities,id'],
+            'period_from' => ['nullable', 'date'],
+            'period_to' => ['nullable', 'date', 'after_or_equal:period_from'],
         ]);
 
         $advances = OperationalAdvance::query()
             ->visibleTo($user)
-            ->with(['requester:id,name', 'responsibleUser:id,name', 'plannedCashAccount:id,name'])
+            ->with(['requester:id,name', 'responsibleUser:id,name', 'plannedCashAccount:id,name', 'activity:id,name'])
             ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status))
+            ->when($filters['person_user_id'] ?? null, fn (Builder $query, int $personId) => $query->where(function (Builder $query) use ($personId): void {
+                $query->where('requester_user_id', $personId)->orWhere('responsible_user_id', $personId);
+            }))
+            ->when($filters['activity_id'] ?? null, fn (Builder $query, int $activityId) => $query->where('activity_id', $activityId))
+            ->when($filters['period_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '>=', $date))
+            ->when($filters['period_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '<=', $date))
             ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->where(function (Builder $query) use ($search): void {
                 $query->where('number', 'like', '%'.$search.'%')->orWhere('purpose', 'like', '%'.$search.'%');
             }))
@@ -55,10 +66,29 @@ class OperationalAdvanceController extends Controller
             ->paginate(15)
             ->withQueryString();
 
+        $summaries = $settlementWorkflow->summaries($advances->getCollection());
+        $now = now()->toImmutable();
+        $advances->getCollection()->transform(function (OperationalAdvance $advance) use ($summaries, $now): OperationalAdvance {
+            $summary = $summaries[$advance->id];
+            $hasOutstanding = BigDecimal::of($summary['return_outstanding'])->plus($summary['reimbursement_outstanding'])->isGreaterThan('0');
+            $overdueDays = $hasOutstanding ? $advance->overdueDaysAt($now) : 0;
+            $advance->setAttribute('reconciliation_summary', $summary);
+            $advance->setAttribute('overdue_days', $overdueDays);
+
+            return $advance;
+        });
+
+        $people = $user->can('operational_advances.report')
+            ? User::query()->where('is_active', true)->orderBy('name')->get(['id', 'name'])
+            : collect([$user]);
+        $activities = Activity::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']);
+
         return view('operational-advances.index', [
             'advances' => $advances,
             'filters' => $filters,
             'statuses' => OperationalAdvanceStatus::cases(),
+            'people' => $people,
+            'activities' => $activities,
         ]);
     }
 
@@ -143,6 +173,20 @@ class OperationalAdvanceController extends Controller
             && ($request->user()->can('operational_advances.return') || $request->user()->can('operational_advances.reimburse'));
         $operationalAdvance->load('transactions.creator:id,name', 'transactions.reviewer:id,name', 'transactions.poster:id,name',
             'transactions.sourceCashAccount:id,name', 'transactions.destinationCashAccount:id,name', 'transactions.movements');
+        $disbursementCashAccounts = collect();
+        if ($canDisburse || $canCorrectPayout || $canReceiveReturn || $canPayReimbursement || $canCorrectCashEvents) {
+            $accountBalances = DB::table('cash_movements')
+                ->select('cash_account_id')
+                ->selectRaw("SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) as ledger_balance")
+                ->groupBy('cash_account_id');
+            $disbursementCashAccounts = CashAccount::query()
+                ->leftJoinSub($accountBalances, 'account_balances', 'account_balances.cash_account_id', '=', 'cash_accounts.id')
+                ->where('cash_accounts.is_active', true)
+                ->select('cash_accounts.id', 'cash_accounts.name', 'cash_accounts.type', 'cash_accounts.is_active')
+                ->selectRaw('COALESCE(account_balances.ledger_balance, 0) as display_balance')
+                ->orderBy('cash_accounts.name')
+                ->get();
+        }
 
         return view('operational-advances.show', [
             'advance' => $operationalAdvance,
@@ -168,9 +212,7 @@ class OperationalAdvanceController extends Controller
             'cashEventSubmissionKey' => (string) Str::uuid7(),
             'cashEventPaymentKey' => (string) Str::uuid7(),
             'canCorrectPayout' => $canCorrectPayout,
-            'disbursementCashAccounts' => $canDisburse || $canCorrectPayout || $canReceiveReturn || $canPayReimbursement || $canCorrectCashEvents
-                ? CashAccount::query()->where('is_active', true)->orderBy('name')->get(['id', 'name'])
-                : collect(),
+            'disbursementCashAccounts' => $disbursementCashAccounts,
             'canEdit' => in_array($operationalAdvance->status, ['draft', 'revision_requested'], true)
                 && ($request->user()->can('operational_advances.manage_all') || $operationalAdvance->isParticipant($request->user())),
             'canReview' => $operationalAdvance->status === OperationalAdvanceStatus::Submitted->value
@@ -246,7 +288,7 @@ class OperationalAdvanceController extends Controller
         );
 
         return redirect()->route('operational-advances.show', $operationalAdvance)
-            ->with('status', 'Bon berhasil dicairkan dan dicatat sebagai kas keluar.');
+            ->with('status', 'Bon berhasil dicairkan.');
     }
 
     public function correctPayout(
@@ -269,7 +311,7 @@ class OperationalAdvanceController extends Controller
         );
 
         return redirect()->route('operational-advances.show', $operationalAdvance)
-            ->with('status', 'Pencairan bon dikoreksi melalui reversal dan transaksi pengganti.');
+            ->with('status', 'Perbaikan pencairan bon berhasil disimpan.');
     }
 
     public function attachment(Request $request, OperationalAdvance $operationalAdvance, AdvanceAttachment $attachment, string $mode = 'download'): Response|StreamedResponse
@@ -307,7 +349,9 @@ class OperationalAdvanceController extends Controller
     {
         return [
             'users' => $user->hasRole('keuangan_sarpras') ? User::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']) : collect(),
-            'cashAccounts' => CashAccount::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'cashAccounts' => $user->hasRole('keuangan_sarpras')
+                ? CashAccount::query()->where('is_active', true)->orderBy('name')->get(['id', 'name'])
+                : collect(),
             'activities' => Activity::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
         ];
     }

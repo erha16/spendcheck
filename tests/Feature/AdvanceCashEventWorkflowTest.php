@@ -51,7 +51,7 @@ class AdvanceCashEventWorkflowTest extends TestCase
         $inactiveAccount = CashAccount::factory()->create(['is_active' => false]);
         $this->actingAs($finance)->post(route('operational-advances.returns.receive', [$advance, $returnRequest]), [
             'cash_account_id' => $inactiveAccount->id,
-        ])->assertSessionHasErrors('cash_account_id');
+        ])->assertSessionHasErrorsIn('advanceReturnReceive-'.$returnRequest->public_id, ['cash_account_id']);
 
         $this->actingAs($finance)->post(route('operational-advances.returns.receive', [$advance, $returnRequest]), [
             'cash_account_id' => $account->id,
@@ -77,6 +77,116 @@ class AdvanceCashEventWorkflowTest extends TestCase
             'amount' => '150.00',
         ]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'operational_advance_return_received']);
+    }
+
+    public function test_invalid_return_receipt_shows_error_in_its_transaction_form_without_posting_cash(): void
+    {
+        [$advance, $recipient, $finance] = $this->advanceWithPayout();
+        $this->addAcceptedExpense($advance, $recipient, '850.00');
+        app(AdvanceSettlementWorkflow::class)->refreshAdvanceStatus($advance->fresh(), $finance);
+        $this->actingAs($recipient)->post(
+            route('operational-advances.returns.store', $advance),
+            $this->returnPayload((string) Str::uuid7(), '150.00'),
+        )->assertRedirect();
+        $return = Transaction::query()->where('type', 'advance_return')->firstOrFail();
+        $movementCount = CashMovement::query()->count();
+        $errorBag = 'advanceReturnReceive-'.$return->public_id;
+
+        $response = $this->from(route('operational-advances.show', $advance))->actingAs($finance)->followingRedirects()->post(
+            route('operational-advances.returns.receive', [$advance, $return]),
+            ['cash_account_id' => '999999'],
+        );
+
+        $response->assertOk()
+            ->assertSee('Rekening penerimaan tidak aktif atau tidak tersedia.')
+            ->assertSee('aria-describedby="advance-return-receive-'.$return->public_id.'-cash-account-error"', false);
+        $this->assertSame('submitted', $return->fresh()->status);
+        $this->assertSame($movementCount, CashMovement::query()->count());
+    }
+
+    public function test_short_return_rejection_reason_shows_error_without_rejecting_the_event(): void
+    {
+        [$advance, $recipient, $finance] = $this->advanceWithPayout();
+        $this->addAcceptedExpense($advance, $recipient, '850.00');
+        app(AdvanceSettlementWorkflow::class)->refreshAdvanceStatus($advance->fresh(), $finance);
+        $this->actingAs($recipient)->post(
+            route('operational-advances.returns.store', $advance),
+            $this->returnPayload((string) Str::uuid7(), '150.00'),
+        )->assertRedirect();
+        $return = Transaction::query()->where('type', 'advance_return')->firstOrFail();
+        $movementCount = CashMovement::query()->count();
+        $errorBag = 'advanceReturnReject-'.$return->public_id;
+
+        $response = $this->from(route('operational-advances.show', $advance))->actingAs($finance)->followingRedirects()->post(
+            route('operational-advances.returns.reject', [$advance, $return]),
+            ['reason' => 'no'],
+        );
+
+        $response->assertOk()
+            ->assertSee('Alasan penolakan harus berisi minimal 5 karakter.')
+            ->assertSee('aria-describedby="advance-return-reject-'.$return->public_id.'-reason-error"', false)
+            ->assertSee('value="no"', false);
+        $this->assertSame('submitted', $return->fresh()->status);
+        $this->assertSame($movementCount, CashMovement::query()->count());
+    }
+
+    public function test_invalid_reimbursement_shows_field_errors_without_posting_cash(): void
+    {
+        [$advance, $recipient, $finance] = $this->advanceWithPayout();
+        $this->addAcceptedExpense($advance, $recipient, '1200.00');
+        app(AdvanceSettlementWorkflow::class)->refreshAdvanceStatus($advance->fresh(), $finance);
+        $movementCount = CashMovement::query()->count();
+
+        $response = $this->from(route('operational-advances.show', $advance))->actingAs($finance)->followingRedirects()->post(
+            route('operational-advances.reimbursements.store', $advance),
+            ['advance_event_key' => 'invalid-key', 'amount' => '0', 'occurred_at' => ''],
+        );
+
+        $response->assertOk()
+            ->assertSee('Nominal pembayaran harus lebih dari Rp 0.')
+            ->assertSee('aria-describedby="advance-reimbursement-amount-error"', false)
+            ->assertSee('Kunci pembayaran tidak valid. Muat ulang halaman lalu coba lagi.')
+            ->assertSee('value="0"', false);
+        $this->assertSame(0, Transaction::query()->where('type', 'advance_repay')->count());
+        $this->assertSame($movementCount, CashMovement::query()->count());
+    }
+
+    public function test_invalid_cash_event_correction_shows_errors_in_the_matching_event_form(): void
+    {
+        [$advance, $recipient, $finance] = $this->advanceWithPayout();
+        $this->addAcceptedExpense($advance, $recipient, '850.00');
+        app(AdvanceSettlementWorkflow::class)->refreshAdvanceStatus($advance->fresh(), $finance);
+        $account = CashAccount::factory()->create();
+        $this->actingAs($recipient)->post(
+            route('operational-advances.returns.store', $advance),
+            $this->returnPayload((string) Str::uuid7(), '150.00'),
+        )->assertRedirect();
+        $return = Transaction::query()->where('type', 'advance_return')->firstOrFail();
+        $this->actingAs($finance)->post(
+            route('operational-advances.returns.receive', [$advance, $return]),
+            ['cash_account_id' => $account->id],
+        )->assertRedirect();
+        $movementCount = CashMovement::query()->count();
+        $errorBag = 'cashEventCorrection-'.$return->public_id;
+
+        $response = $this->from(route('operational-advances.show', $advance))->actingAs($finance)->followingRedirects()->post(
+            route('operational-advances.cash-events.correct', [$advance, $return]),
+            [
+                'advance_event_key' => (string) Str::uuid7(),
+                'cash_account_id' => $account->id,
+                'amount' => '0',
+                'occurred_at' => now()->format('Y-m-d\\TH:i'),
+                'correction_reason' => 'Koreksi nominal penerimaan.',
+            ],
+        );
+
+        $response->assertOk()
+            ->assertSee('Nominal pengganti harus lebih dari Rp 0.')
+            ->assertSee('aria-describedby="cash-event-correction-'.$return->public_id.'-amount-error"', false)
+            ->assertSee('value="0"', false);
+        $this->assertSame('posted', $return->fresh()->status);
+        $this->assertSame($movementCount, CashMovement::query()->count());
+        $this->assertSame(0, Transaction::query()->where('reversal_of_id', $return->id)->count());
     }
 
     public function test_partial_return_and_new_batch_from_return_due_recalculate_all_obligations(): void
@@ -141,7 +251,7 @@ class AdvanceCashEventWorkflowTest extends TestCase
         $this->addAcceptedExpense($advance, $recipient, '100.00', 2);
 
         $this->actingAs($finance)->post(route('operational-advances.returns.receive', [$advance, $return]), ['cash_account_id' => $account->id])
-            ->assertSessionHasErrors('amount');
+            ->assertSessionHasErrorsIn('advanceReturnReceive-'.$return->public_id, ['amount']);
 
         $this->assertSame('submitted', $return->fresh()->status);
         $this->assertDatabaseCount('cash_movements', 1);
@@ -156,7 +266,7 @@ class AdvanceCashEventWorkflowTest extends TestCase
         $account = CashAccount::factory()->create();
 
         $this->actingAs($finance)->post(route('operational-advances.reimbursements.store', $advance), $this->repaymentPayload((string) Str::uuid7(), $account, '1.00'))
-            ->assertSessionHasErrors('cash_account_id');
+            ->assertSessionHasErrorsIn('advanceReimbursement', ['cash_account_id']);
 
         $this->createOpeningMovement($account, $finance, '500.00');
 

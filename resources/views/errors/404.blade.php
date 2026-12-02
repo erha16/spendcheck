@@ -1,0 +1,7 @@
+@extends('layouts.error')
+@section('title', 'Halaman tidak ditemukan')
+@section('code', '404')
+@section('heading', 'Halaman yang dicari tidak ditemukan')
+@section('message', 'Tautan mungkin sudah berubah atau alamatnya salah. Periksa alamat, lalu lanjutkan dari halaman utama.')
+@section('action-url', route('home'))
+@section('action-label', 'Kembali ke halaman utama')

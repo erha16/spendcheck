@@ -25,10 +25,10 @@ return new class extends Migration
     public function down(): void
     {
         if (DB::connection()->getDriverName() === 'mysql') {
-            DB::statement('ALTER TABLE cash_movements DROP CHECK movements_advance_repay_outflow_valid');
-            DB::statement('ALTER TABLE cash_movements DROP CHECK movements_advance_return_inflow_valid');
-            DB::statement('ALTER TABLE transactions DROP CHECK transactions_advance_repay_fields_valid');
-            DB::statement('ALTER TABLE transactions DROP CHECK transactions_advance_return_fields_valid');
+            DB::statement('ALTER TABLE cash_movements DROP CONSTRAINT movements_advance_repay_outflow_valid');
+            DB::statement('ALTER TABLE cash_movements DROP CONSTRAINT movements_advance_return_inflow_valid');
+            DB::statement('ALTER TABLE transactions DROP CONSTRAINT transactions_advance_repay_fields_valid');
+            DB::statement('ALTER TABLE transactions DROP CONSTRAINT transactions_advance_return_fields_valid');
         }
 
         Schema::table('transactions', function (Blueprint $table): void {

@@ -27,6 +27,39 @@ class TransactionWorkflowTest extends TestCase
         $this->seed(AccessControlSeeder::class);
     }
 
+    public function test_expense_item_validation_marks_the_field_and_connects_its_error_message(): void
+    {
+        [$petugas, $masters] = $this->expenseSetup('petugas_sarpras');
+        $createUrl = route('transactions.create', ['type' => 'expense']);
+        $payload = $this->expensePayload($masters);
+        $payload['items'][0]['description'] = '';
+        $payload['items'][0]['category_id'] = '';
+        $payload['items'][0]['quantity'] = '0';
+        $payload['items'][0]['unit'] = '';
+        $payload['items'][0]['unit_price'] = '0';
+        $payload['items'][0]['activity_id'] = 999999;
+
+        $this->actingAs($petugas)
+            ->from($createUrl)
+            ->followingRedirects()
+            ->post(route('transactions.store'), $payload)
+            ->assertOk()
+            ->assertSee('aria-invalid="true"', false)
+            ->assertSee('aria-describedby="transaction-item-0-description-error"', false)
+            ->assertSee('aria-describedby="transaction-item-0-category-error"', false)
+            ->assertSee('aria-describedby="transaction-item-0-quantity-error"', false)
+            ->assertSee('aria-describedby="transaction-item-0-unit-error"', false)
+            ->assertSee('aria-describedby="transaction-item-0-unit-price-error"', false)
+            ->assertSee('aria-describedby="transaction-item-0-activity-error"', false)
+            ->assertSee('id="transaction-item-0-description-error"', false)
+            ->assertSee('data-item-validation-error="description"', false)
+            ->assertSee('data-item-validation-error="category"', false)
+            ->assertSee('data-item-validation-error="quantity"', false)
+            ->assertSee('data-item-validation-error="unit"', false)
+            ->assertSee('data-item-validation-error="unit-price"', false)
+            ->assertSee('data-item-validation-error="activity"', false);
+    }
+
     public function test_petugas_can_create_an_expense_draft_with_backend_calculated_totals(): void
     {
         Storage::fake('local');
@@ -80,6 +113,7 @@ class TransactionWorkflowTest extends TestCase
             'responsible_user_id' => $financeUser->id,
             'destination_cash_account_id' => $masters['cash_account']->id,
             'payment_method_id' => $masters['payment_method']->id,
+            'fund_source_id' => $masters['fund_source']->id,
         ];
 
         $this->actingAs($financeUser)->post(route('transactions.store'), $payload)->assertRedirect();
@@ -96,6 +130,23 @@ class TransactionWorkflowTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'transaction_posted']);
     }
 
+    public function test_income_requires_a_fund_source_while_expense_does_not(): void
+    {
+        [$financeUser, $masters] = $this->expenseSetup('keuangan_sarpras');
+        $income = [
+            'type' => 'income', 'income_mode' => 'direct', 'income_amount' => '100.00',
+            'occurred_at' => '2026-05-14 11:30:00', 'description' => 'Penerimaan.',
+            'responsible_user_id' => $financeUser->id, 'destination_cash_account_id' => $masters['cash_account']->id,
+            'payment_method_id' => $masters['payment_method']->id,
+        ];
+
+        $this->actingAs($financeUser)->post(route('transactions.store'), $income)->assertSessionHasErrors('fund_source_id');
+        $this->post(route('transactions.store'), $this->expensePayload($masters))->assertRedirect();
+
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertNull(Transaction::query()->firstOrFail()->fund_source_id);
+    }
+
     public function test_income_item_mode_calculates_total_without_client_categories(): void
     {
         [$financeUser, $masters] = $this->expenseSetup('keuangan_sarpras');
@@ -107,6 +158,7 @@ class TransactionWorkflowTest extends TestCase
             'responsible_user_id' => $financeUser->id,
             'destination_cash_account_id' => $masters['cash_account']->id,
             'payment_method_id' => $masters['payment_method']->id,
+            'fund_source_id' => $masters['fund_source']->id,
             'items' => [
                 ['description' => 'Penerimaan A', 'quantity' => '1', 'unit_price' => '10.25'],
                 ['description' => 'Penerimaan B', 'quantity' => '1', 'unit_price' => '20.75'],
@@ -203,6 +255,7 @@ class TransactionWorkflowTest extends TestCase
             'occurred_at' => $futureAt, 'description' => 'Penerimaan masa depan.',
             'responsible_user_id' => $financeUser->id, 'destination_cash_account_id' => $masters['cash_account']->id,
             'payment_method_id' => $masters['payment_method']->id,
+            'fund_source_id' => $masters['fund_source']->id,
         ];
         $this->actingAs($financeUser)->post(route('transactions.store'), $incomePayload)->assertRedirect();
         $income = Transaction::query()->where('type', 'income')->firstOrFail();
@@ -317,12 +370,19 @@ class TransactionWorkflowTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'transaction_updated']);
     }
 
-    public function test_inactive_master_data_is_rejected_for_new_transactions(): void
+    public function test_inactive_fund_source_is_rejected_for_new_income(): void
     {
-        [$petugas, $masters] = $this->expenseSetup('petugas_sarpras');
+        [$petugas, $masters] = $this->expenseSetup('keuangan_sarpras');
         $masters['fund_source']->update(['is_active' => false]);
 
-        $this->actingAs($petugas)->post(route('transactions.store'), $this->expensePayload($masters))
+        $payload = [
+            'type' => 'income', 'income_mode' => 'direct', 'income_amount' => '100.00',
+            'occurred_at' => '2026-05-14 11:30:00', 'description' => 'Pemasukan tanpa sumber aktif.',
+            'responsible_user_id' => $petugas->id, 'destination_cash_account_id' => $masters['cash_account']->id,
+            'payment_method_id' => $masters['payment_method']->id, 'fund_source_id' => $masters['fund_source']->id,
+        ];
+
+        $this->actingAs($petugas)->post(route('transactions.store'), $payload)
             ->assertSessionHasErrors('fund_source_id');
 
         $this->assertDatabaseCount('transactions', 0);
@@ -353,13 +413,65 @@ class TransactionWorkflowTest extends TestCase
     {
         [$financeUser, $masters] = $this->expenseSetup('keuangan_sarpras');
         $payload = $this->expensePayload($masters);
-        $this->actingAs($financeUser)->get(route('transactions.index'))->assertOk();
-        $this->get(route('transactions.create', ['type' => 'expense']))->assertOk();
-        $this->get(route('transactions.create', ['type' => 'income']))->assertOk();
+        $this->actingAs($financeUser)->get(route('transactions.index'))
+            ->assertOk()
+            ->assertSee('transaction-filter-date-from')
+            ->assertSee('transaction-filter-date-to')
+            ->assertSee('id="transaction-filter-form"', false)
+            ->assertSee('data-popover-mobile="sheet"', false)
+            ->assertSee('id="transaction-filters-panel"', false)
+            ->assertSee('form="transaction-filter-form"', false)
+            ->assertSee('aria-haspopup="dialog"', false)
+            ->assertSee('role="dialog" aria-labelledby="transaction-filter-date-from-calendar-title"', false)
+            ->assertSee('aria-expanded="false"', false);
+
+        $this->get(route('transactions.index', ['search' => 'nomor transaksi']))
+            ->assertOk()
+            ->assertSee('Reset pencarian dan filter')
+            ->assertSee('aria-expanded="false"', false);
+
+        $this->get(route('transactions.index', ['type' => 'expense']))
+            ->assertOk()
+            ->assertSee('aria-expanded="true"', false)
+            ->assertSee('>1</span>', false);
+        $this->get(route('transactions.create', ['type' => 'expense']))
+            ->assertOk()
+            ->assertSee('<nav aria-label="Jenis transaksi" class="mt-5 flex flex-wrap gap-2">', false)
+            ->assertSee('name="items[0][subcategory_id]"', false)
+            ->assertSee('name="items[0][activity_id]"', false)
+            ->assertSee('name="payment_method_id"', false)
+            ->assertSee('name="vendor_id"', false)
+            ->assertSee('max-w-sm items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white', false)
+            ->assertSee('class="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm shadow-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500"', false)
+            ->assertSee('data-popover-desktop="modal"', false)
+            ->assertSee('data-popover-mobile="fullscreen"', false)
+            ->assertSee('data-popover-mobile="sheet"', false)
+            ->assertSee('data-popover-align="end"', false)
+            ->assertSee('data-date-picker-toggle', false)
+            ->assertSee('role="dialog" aria-labelledby="expense-occurred-at-calendar-title"', false)
+            ->assertSee('data-date-picker-panel', false)
+            ->assertSee('data-transaction-submit-bar', false)
+            ->assertSee('border-t border-border-subtle bg-surface/95 shadow-sticky-footer', false)
+            ->assertSee('fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))]', false)
+            ->assertDontSee('data-mobile-floating-quick-action', false);
+        $this->get(route('transactions.create', ['type' => 'transfer']))
+            ->assertOk()
+            ->assertSee('inline-flex min-h-11 items-center whitespace-nowrap rounded-full bg-white px-4 py-2 text-sm font-semibold text-slate-600', false)
+            ->assertSee('class="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6"', false);
+        $this->get(route('transactions.create', ['type' => 'income']))
+            ->assertOk()
+            ->assertSee('name="fund_source_id"', false)
+            ->assertSee('name="destination_cash_account_id"', false)
+            ->assertSee('max-w-sm items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white', false)
+            ->assertSee('data-date-picker-toggle', false)
+            ->assertSee('data-transaction-submit-bar', false);
 
         $this->post(route('transactions.store'), $payload)->assertRedirect();
         $transaction = Transaction::query()->firstOrFail();
-        $this->get(route('transactions.show', $transaction))->assertOk()->assertSee($transaction->number);
+        $this->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee($transaction->number)
+            ->assertSee('class="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6"', false);
         $this->get(route('transactions.review-queue'))->assertOk();
     }
 
@@ -393,7 +505,6 @@ class TransactionWorkflowTest extends TestCase
             'responsible_user_id' => User::query()->firstOrFail()->id,
             'source_cash_account_id' => $masters['cash_account']->id,
             'payment_method_id' => $masters['payment_method']->id,
-            'fund_source_id' => $masters['fund_source']->id,
             'items' => [[
                 'description' => 'Perlengkapan kantor',
                 'category_id' => $masters['category']->id,

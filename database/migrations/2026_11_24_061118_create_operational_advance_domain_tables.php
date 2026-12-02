@@ -227,16 +227,16 @@ return new class extends Migration
     public function down(): void
     {
         if (DB::connection()->getDriverName() === 'mysql') {
-            DB::statement('ALTER TABLE advance_settlement_item_adjustments DROP CHECK advance_settlement_adjustments_amount_sign_valid');
-            DB::statement('ALTER TABLE advance_settlement_item_adjustments DROP CHECK advance_settlement_adjustments_status_valid');
-            DB::statement('ALTER TABLE advance_settlement_item_adjustments DROP CHECK advance_settlement_adjustments_kind_valid');
-            DB::statement('ALTER TABLE advance_settlements DROP CHECK advance_settlements_status_valid');
-            DB::statement('ALTER TABLE advance_settlement_items DROP CHECK advance_settlement_items_status_valid');
-            DB::statement('ALTER TABLE advance_settlement_items DROP CHECK advance_settlement_items_amount_positive');
-            DB::statement('ALTER TABLE operational_advances DROP CHECK operational_advances_disbursed_amount_nonnegative');
-            DB::statement('ALTER TABLE operational_advances DROP CHECK operational_advances_approved_amount_valid');
-            DB::statement('ALTER TABLE operational_advances DROP CHECK operational_advances_requested_amount_positive');
-            DB::statement('ALTER TABLE operational_advances DROP CHECK operational_advances_status_valid');
+            DB::statement('ALTER TABLE advance_settlement_item_adjustments DROP CONSTRAINT advance_settlement_adjustments_amount_sign_valid');
+            DB::statement('ALTER TABLE advance_settlement_item_adjustments DROP CONSTRAINT advance_settlement_adjustments_status_valid');
+            DB::statement('ALTER TABLE advance_settlement_item_adjustments DROP CONSTRAINT advance_settlement_adjustments_kind_valid');
+            DB::statement('ALTER TABLE advance_settlements DROP CONSTRAINT advance_settlements_status_valid');
+            DB::statement('ALTER TABLE advance_settlement_items DROP CONSTRAINT advance_settlement_items_status_valid');
+            DB::statement('ALTER TABLE advance_settlement_items DROP CONSTRAINT advance_settlement_items_amount_positive');
+            DB::statement('ALTER TABLE operational_advances DROP CONSTRAINT operational_advances_disbursed_amount_nonnegative');
+            DB::statement('ALTER TABLE operational_advances DROP CONSTRAINT operational_advances_approved_amount_valid');
+            DB::statement('ALTER TABLE operational_advances DROP CONSTRAINT operational_advances_requested_amount_positive');
+            DB::statement('ALTER TABLE operational_advances DROP CONSTRAINT operational_advances_status_valid');
         }
 
         Schema::dropIfExists('advance_settlement_item_adjustments');

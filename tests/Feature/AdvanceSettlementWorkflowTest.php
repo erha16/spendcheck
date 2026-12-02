@@ -81,6 +81,69 @@ class AdvanceSettlementWorkflowTest extends TestCase
         $this->assertDatabaseCount('cash_movements', 1);
     }
 
+    public function test_return_due_and_reimbursement_due_advances_can_open_a_new_batch_form(): void
+    {
+        [$advance, $recipient] = $this->disbursedAdvance();
+
+        foreach (['return_due', 'reimbursement_due'] as $status) {
+            $advance->forceFill(['status' => $status])->save();
+
+            $this->actingAs($recipient)
+                ->get(route('operational-advances.settlements.create', $advance))
+                ->assertOk()
+                ->assertSee('id="settlement-item-date-0"', false)
+                ->assertSee('name="items[0][occurred_at]"', false)
+                ->assertSee('id="settlement-item-date-__INDEX__"', false)
+                ->assertSee('min-h-11', false)
+                ->assertSee('border-slate-300', false)
+                ->assertSee('spendcheck:initialize-date-pickers', false);
+        }
+    }
+
+    public function test_advance_report_filters_and_displays_cumulative_reconciliation_values(): void
+    {
+        [$advance, $recipient, $finance] = $this->disbursedAdvance();
+        $category = Category::factory()->create();
+        $batch = $this->submitBatch($advance, $recipient, $category, '850.00');
+        $this->reviewItem($advance, $batch, $batch->items->first(), $finance, 'accepted');
+
+        $this->actingAs($finance)
+            ->get(route('operational-advances.index', [
+                'person_user_id' => $recipient->id,
+                'activity_id' => $advance->activity_id,
+                'period_from' => now()->toDateString(),
+                'period_to' => now()->toDateString(),
+                'status' => 'return_due',
+            ]))
+            ->assertOk()
+            ->assertSee($advance->number)
+            ->assertSee('Rp 1.000')
+            ->assertSee('Rp 850')
+            ->assertSee('Rp 150');
+
+        $this->actingAs($finance)
+            ->get(route('operational-advances.index', ['person_user_id' => $recipient->id, 'status' => 'settled']))
+            ->assertOk()
+            ->assertDontSee($advance->number);
+    }
+
+    public function test_generic_transaction_review_and_posting_cannot_process_advance_cash_events(): void
+    {
+        [$advance, , $finance] = $this->disbursedAdvance();
+        $payout = Transaction::query()->where('operational_advance_id', $advance->id)->firstOrFail();
+        $payout->forceFill(['status' => 'submitted'])->save();
+
+        $this->actingAs($finance)
+            ->post(route('transactions.review', $payout), ['decision' => 'reject', 'reason' => 'Tes jalur generik'])
+            ->assertSessionHasErrors('transaction');
+
+        $this->post(route('transactions.post', $payout), [])
+            ->assertSessionHasErrors('transaction');
+
+        $this->assertSame('submitted', $payout->fresh()->status);
+        $this->assertDatabaseCount('cash_movements', 1);
+    }
+
     public function test_repeated_submission_key_returns_the_existing_batch_and_does_not_duplicate_items(): void
     {
         [$advance, $recipient] = $this->disbursedAdvance();
@@ -128,6 +191,15 @@ class AdvanceSettlementWorkflowTest extends TestCase
         $original = $batch->items->first();
         $this->reviewItem($advance, $batch, $original, $finance, 'revision_requested', 'Bukti kurang jelas.');
 
+        $this->actingAs($recipient)
+            ->get(route('operational-advances.settlement-items.revisions.create', [$advance, $original]))
+            ->assertOk()
+            ->assertSee('name="amount"', false)
+            ->assertSee('class="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-brand-500"', false)
+            ->assertSee('data-settlement-revision-action', false)
+            ->assertSee('bottom-[calc(4rem+env(safe-area-inset-bottom))]', false)
+            ->assertSee('Ajukan versi baru');
+
         $replacement = $this->reviseItem($advance, $original, $recipient, $category, '400.00');
         $this->reviewItem($advance, $batch, $replacement, $finance, 'revision_requested', 'Tanggal perlu diperbaiki.');
         $latest = $this->reviseItem($advance, $replacement, $recipient, $category, '300.00');
@@ -139,6 +211,48 @@ class AdvanceSettlementWorkflowTest extends TestCase
         $this->assertSame('300.00', app(AdvanceSettlementWorkflow::class)->summary($advance->fresh())['accepted_expense']);
         $this->assertDatabaseCount('advance_settlement_items', 3);
         $this->assertDatabaseCount('cash_movements', 1);
+
+        $this->actingAs($recipient)
+            ->get(route('operational-advances.show', $advance))
+            ->assertOk()
+            ->assertSee('Menggantikan “Pembelian perlengkapan kegiatan” · Rp 500,00')
+            ->assertDontSee('Menggantikan versi item #'.$original->id);
+    }
+
+    public function test_revision_validation_is_visible_and_preserves_input_without_creating_a_replacement(): void
+    {
+        [$advance, $recipient, $finance] = $this->disbursedAdvance();
+        $category = Category::factory()->create();
+        $batch = $this->submitBatch($advance, $recipient, $category, '500.00');
+        $original = $batch->items->firstOrFail();
+        $this->reviewItem($advance, $batch, $original, $finance, 'revision_requested', 'Bukti kurang jelas.');
+        $revisionUrl = route('operational-advances.settlement-items.revisions.create', [$advance, $original]);
+
+        $response = $this->actingAs($recipient)
+            ->from($revisionUrl)
+            ->followingRedirects()
+            ->post(route('operational-advances.settlement-items.revisions.store', [$advance, $original]), [
+                'occurred_at' => 'invalid-date',
+                'description' => 'Deskripsi revisi yang dipertahankan',
+                'amount' => '0',
+                'category_id' => '',
+                'subcategory_id' => '',
+                'activity_id' => '',
+                'attachments' => [],
+            ]);
+
+        $response->assertOk()
+            ->assertSee('Periksa kembali rincian revisi.')
+            ->assertSee('id="settlement-revision-date-trigger"', false)
+            ->assertSee('aria-describedby="settlement-revision-date-error"', false)
+            ->assertSee('id="settlement-revision-amount-error"', false)
+            ->assertSee('id="settlement-revision-category-error"', false)
+            ->assertSee('id="settlement-revision-attachments-error"', false)
+            ->assertSee('value="0"', false)
+            ->assertSee('Deskripsi revisi yang dipertahankan');
+
+        $this->assertSame(1, AdvanceSettlementItem::query()->count());
+        $this->assertDatabaseMissing('advance_settlement_items', ['replaces_item_id' => $original->id]);
     }
 
     public function test_rejected_and_revision_requested_items_are_excluded_from_final_expense(): void
@@ -232,12 +346,87 @@ class AdvanceSettlementWorkflowTest extends TestCase
         $this->assertDatabaseCount('advance_settlements', 0);
     }
 
+    public function test_return_submission_validation_is_visible_in_its_own_form_and_preserves_input(): void
+    {
+        [$advance, $recipient] = $this->disbursedAdvance();
+        $showUrl = route('operational-advances.show', $advance);
+
+        $response = $this->actingAs($recipient)
+            ->from($showUrl)
+            ->followingRedirects()
+            ->post(route('operational-advances.returns.store', $advance), [
+                'advance_event_key' => (string) Str::uuid7(),
+                'amount' => '0',
+                'occurred_at' => 'invalid-date',
+                'notes' => 'Catatan penyerahan tetap ada.',
+            ]);
+
+        $response->assertOk()
+            ->assertSee('id="advance-return-amount-error"', false)
+            ->assertSee('aria-describedby="advance-return-date-error"', false)
+            ->assertSee('value="0"', false)
+            ->assertSee('Catatan penyerahan tetap ada.')
+            ->assertSee('Tanggal dana diserahkan');
+
+        $this->assertDatabaseCount('cash_movements', 1);
+        $this->assertDatabaseCount('transactions', 1);
+    }
+
+    public function test_settlement_validation_shows_field_errors_and_preserves_every_batch_item(): void
+    {
+        [$advance, $recipient] = $this->disbursedAdvance();
+        $submissionKey = (string) Str::uuid7();
+        $createUrl = route('operational-advances.settlements.create', $advance);
+
+        $response = $this->actingAs($recipient)
+            ->from($createUrl)
+            ->followingRedirects()
+            ->post(route('operational-advances.settlements.store', $advance), [
+                'submission_key' => $submissionKey,
+                'items' => [
+                    [
+                        'occurred_at' => 'invalid-date',
+                        'amount' => '0',
+                        'description' => 'Deskripsi item pertama tetap ada',
+                        'category_id' => '',
+                    ],
+                    [
+                        'occurred_at' => 'invalid-date',
+                        'amount' => '125000',
+                        'description' => 'Deskripsi item kedua tetap ada',
+                        'category_id' => '',
+                    ],
+                ],
+            ]);
+
+        $response->assertOk()
+            ->assertSee('Periksa kembali rincian pertanggungjawaban.')
+            ->assertSee('id="settlement-item-date-0-trigger"', false)
+            ->assertSee('aria-describedby="settlement-item-date-0-error"', false)
+            ->assertSee('id="settlement-item-0-amount-error"', false)
+            ->assertSee('id="settlement-item-1-category-error"', false)
+            ->assertSee('id="settlement-item-1-attachments-error"', false)
+            ->assertSee('data-index="1"', false)
+            ->assertSee('Deskripsi item pertama tetap ada')
+            ->assertSee('Deskripsi item kedua tetap ada')
+            ->assertSee('name="items[1][description]"', false)
+            ->assertSee('value="'.$submissionKey.'"', false);
+
+        $this->assertDatabaseCount('advance_settlements', 0);
+    }
+
     public function test_only_non_participant_finance_can_review_and_reviewer_cannot_review_own_assisted_submission(): void
     {
         [$advance, $recipient, $finance] = $this->disbursedAdvance();
         $category = Category::factory()->create();
         $batch = $this->submitBatch($advance, $recipient, $category, '100.00');
         $item = $batch->items->first();
+
+        $this->actingAs($finance)->get(route('operational-advances.show', $advance))
+            ->assertOk()
+            ->assertSee('name="decision"', false)
+            ->assertSee('min-h-11', false)
+            ->assertSee('border-slate-300', false);
 
         $this->actingAs($recipient)->post(route('operational-advances.settlement-items.review', [$advance, $batch, $item]), [
             'decision' => 'accepted',

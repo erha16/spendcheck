@@ -473,27 +473,99 @@ class AdvanceSettlementWorkflow
     /** @return array{disbursed: string, accepted_expense: string, returned: string, reimbursed: string, return_outstanding: string, reimbursement_outstanding: string, outstanding: string, overspend: string} */
     public function summary(OperationalAdvance $advance): array
     {
-        $disbursed = $this->netCashEventAmount($advance->id, 'advance_payout', 'out');
-        $acceptedExpense = $this->acceptedExpenseTotal($advance->id);
-        $returned = $this->netCashEventAmount($advance->id, 'advance_return', 'in');
-        $reimbursed = $this->netCashEventAmount($advance->id, 'advance_repay', 'out');
-        $returnOutstanding = $disbursed->minus($acceptedExpense)->minus($returned)->toScale(2);
-        $reimbursementOutstanding = $acceptedExpense->plus($returned)->minus($disbursed)->minus($reimbursed)->toScale(2);
-        $overspend = $acceptedExpense->minus($disbursed)->toScale(2);
+        return $this->summaries([$advance])[$advance->id];
+    }
 
-        $returnOutstanding = $returnOutstanding->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $returnOutstanding;
-        $reimbursementOutstanding = $reimbursementOutstanding->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $reimbursementOutstanding;
+    /**
+     * @param  iterable<OperationalAdvance>  $advances
+     * @return array<int, array{disbursed: string, accepted_expense: string, returned: string, reimbursed: string, return_outstanding: string, reimbursement_outstanding: string, outstanding: string, overspend: string}>
+     */
+    public function summaries(iterable $advances): array
+    {
+        $advanceIds = [];
+        foreach ($advances as $advance) {
+            $advanceIds[] = (int) $advance->id;
+        }
+        $advanceIds = array_values(array_unique($advanceIds));
+        if ($advanceIds === []) {
+            return [];
+        }
 
-        return [
-            'disbursed' => (string) $disbursed,
-            'accepted_expense' => (string) $acceptedExpense,
-            'returned' => (string) $returned,
-            'reimbursed' => (string) $reimbursed,
-            'return_outstanding' => (string) $returnOutstanding,
-            'reimbursement_outstanding' => (string) $reimbursementOutstanding,
-            'outstanding' => (string) $returnOutstanding,
-            'overspend' => (string) ($overspend->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $overspend),
-        ];
+        $summaries = [];
+        foreach ($advanceIds as $advanceId) {
+            $summaries[$advanceId] = [
+                'disbursed' => '0.00',
+                'accepted_expense' => '0.00',
+                'returned' => '0.00',
+                'reimbursed' => '0.00',
+            ];
+        }
+
+        $adjustmentTotals = DB::table('advance_settlement_item_adjustments')
+            ->where('status', 'approved')
+            ->select('advance_settlement_item_id')
+            ->selectRaw('SUM(amount_delta) as approved_delta')
+            ->groupBy('advance_settlement_item_id');
+
+        $acceptedTotals = DB::table('advance_settlement_items as items')
+            ->join('advance_settlements as settlements', 'settlements.id', '=', 'items.advance_settlement_id')
+            ->leftJoinSub($adjustmentTotals, 'adjustments', 'adjustments.advance_settlement_item_id', '=', 'items.id')
+            ->whereIn('settlements.operational_advance_id', $advanceIds)
+            ->where('items.review_status', AdvanceSettlementItemStatus::Accepted->value)
+            ->groupBy('settlements.operational_advance_id')
+            ->select('settlements.operational_advance_id')
+            ->selectRaw('SUM(items.amount + COALESCE(adjustments.approved_delta, 0)) as accepted_expense')
+            ->get();
+
+        foreach ($acceptedTotals as $row) {
+            $summaries[(int) $row->operational_advance_id]['accepted_expense'] = (string) $row->accepted_expense;
+        }
+
+        $cashTotals = DB::table('cash_movements')
+            ->join('transactions', 'transactions.id', '=', 'cash_movements.transaction_id')
+            ->whereIn('transactions.operational_advance_id', $advanceIds)
+            ->whereIn('transactions.type', ['advance_payout', 'advance_return', 'advance_repay'])
+            ->whereIn('transactions.status', ['posted', 'reversed'])
+            ->groupBy('transactions.operational_advance_id')
+            ->select('transactions.operational_advance_id')
+            ->selectRaw("SUM(CASE WHEN transactions.type = 'advance_payout' THEN CASE WHEN cash_movements.direction = 'out' THEN cash_movements.amount ELSE -cash_movements.amount END ELSE 0 END) as disbursed")
+            ->selectRaw("SUM(CASE WHEN transactions.type = 'advance_return' THEN CASE WHEN cash_movements.direction = 'in' THEN cash_movements.amount ELSE -cash_movements.amount END ELSE 0 END) as returned")
+            ->selectRaw("SUM(CASE WHEN transactions.type = 'advance_repay' THEN CASE WHEN cash_movements.direction = 'out' THEN cash_movements.amount ELSE -cash_movements.amount END ELSE 0 END) as reimbursed")
+            ->get();
+
+        foreach ($cashTotals as $row) {
+            $advanceId = (int) $row->operational_advance_id;
+            foreach (['disbursed', 'returned', 'reimbursed'] as $key) {
+                $amount = BigDecimal::of((string) $row->{$key})->toScale(2);
+                $summaries[$advanceId][$key] = (string) ($amount->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $amount);
+            }
+        }
+
+        foreach ($summaries as $advanceId => $summary) {
+            $disbursed = BigDecimal::of($summary['disbursed'])->toScale(2);
+            $acceptedExpense = BigDecimal::of($summary['accepted_expense'])->toScale(2);
+            $returned = BigDecimal::of($summary['returned'])->toScale(2);
+            $reimbursed = BigDecimal::of($summary['reimbursed'])->toScale(2);
+            $returnOutstanding = $disbursed->minus($acceptedExpense)->minus($returned)->toScale(2);
+            $reimbursementOutstanding = $acceptedExpense->plus($returned)->minus($disbursed)->minus($reimbursed)->toScale(2);
+            $overspend = $acceptedExpense->minus($disbursed)->toScale(2);
+
+            $returnOutstanding = $returnOutstanding->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $returnOutstanding;
+            $reimbursementOutstanding = $reimbursementOutstanding->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $reimbursementOutstanding;
+
+            $summaries[$advanceId] = [
+                'disbursed' => (string) $disbursed,
+                'accepted_expense' => (string) $acceptedExpense,
+                'returned' => (string) $returned,
+                'reimbursed' => (string) $reimbursed,
+                'return_outstanding' => (string) $returnOutstanding,
+                'reimbursement_outstanding' => (string) $reimbursementOutstanding,
+                'outstanding' => (string) $returnOutstanding,
+                'overspend' => (string) ($overspend->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $overspend),
+            ];
+        }
+
+        return $summaries;
     }
 
     public function refreshAdvanceStatus(OperationalAdvance $advance, User $actor): void
@@ -605,43 +677,6 @@ class AdvanceSettlementWorkflow
             ['status' => $status],
             $actor->id,
         );
-    }
-
-    private function acceptedExpenseTotal(int $advanceId): BigDecimal
-    {
-        $acceptedItems = AdvanceSettlementItem::query()
-            ->where('review_status', AdvanceSettlementItemStatus::Accepted->value)
-            ->whereHas('settlement', fn ($query) => $query->where('operational_advance_id', $advanceId))
-            ->with('adjustments')
-            ->get();
-        $total = BigDecimal::zero()->toScale(2);
-
-        foreach ($acceptedItems as $item) {
-            $total = $total->plus(BigDecimal::of($item->amount))->toScale(2);
-            foreach ($item->adjustments->where('status', 'approved') as $adjustment) {
-                $total = $total->plus(BigDecimal::of($adjustment->amount_delta))->toScale(2);
-            }
-        }
-
-        return $total;
-    }
-
-    private function netCashEventAmount(int $advanceId, string $type, string $direction): BigDecimal
-    {
-        $amount = DB::table('cash_movements')
-            ->join('transactions', 'transactions.id', '=', 'cash_movements.transaction_id')
-            ->where('transactions.operational_advance_id', $advanceId)
-            ->where('transactions.type', $type)
-            ->whereIn('transactions.status', ['posted', 'reversed'])
-            ->selectRaw(
-                'COALESCE(SUM(CASE WHEN cash_movements.direction = ? THEN cash_movements.amount ELSE -cash_movements.amount END), 0) as net_amount',
-                [$direction],
-            )
-            ->value('net_amount');
-
-        $netAmount = BigDecimal::of((string) ($amount ?? '0'))->toScale(2);
-
-        return $netAmount->isLessThan('0') ? BigDecimal::zero()->toScale(2) : $netAmount;
     }
 
     private function effectiveItemAmount(AdvanceSettlementItem $item): BigDecimal

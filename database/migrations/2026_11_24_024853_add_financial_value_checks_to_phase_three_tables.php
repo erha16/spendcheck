@@ -22,8 +22,8 @@ return new class extends Migration
             return;
         }
 
-        DB::statement('ALTER TABLE opening_balance_requests DROP CHECK opening_balance_requests_amount_positive');
-        DB::statement('ALTER TABLE cash_movements DROP CHECK cash_movements_direction_valid');
-        DB::statement('ALTER TABLE cash_movements DROP CHECK cash_movements_amount_positive');
+        DB::statement('ALTER TABLE opening_balance_requests DROP CONSTRAINT opening_balance_requests_amount_positive');
+        DB::statement('ALTER TABLE cash_movements DROP CONSTRAINT cash_movements_direction_valid');
+        DB::statement('ALTER TABLE cash_movements DROP CONSTRAINT cash_movements_amount_positive');
     }
 };

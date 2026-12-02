@@ -30,7 +30,11 @@ class TransferWorkflowTest extends TestCase
         $source = CashAccount::factory()->create();
         $destination = CashAccount::factory()->create();
 
-        $this->actingAs($finance)->get(route('transactions.create', ['type' => 'transfer']))->assertOk();
+        $this->actingAs($finance)->get(route('transactions.create', ['type' => 'transfer']))
+            ->assertOk()
+            ->assertSee('data-transaction-form', false)
+            ->assertSee('data-date-picker-toggle', false)
+            ->assertSee('data-transaction-submit-bar', false);
         $this->actingAs($finance)->post(route('transactions.store'), $this->transferPayload($source, $destination, true))
             ->assertRedirect();
         $transaction = Transaction::query()->firstOrFail();

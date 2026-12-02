@@ -27,18 +27,114 @@ class CashflowTest extends TestCase
         $source = CashAccount::factory()->create(['name' => 'Kas Sumber']);
         $destination = CashAccount::factory()->create(['name' => 'Kas Tujuan']);
         $transfer = $this->transferTransaction($finance, $source, $destination, '2026-05-10 10:00:00', '40.00');
+        $this->movement($finance, $source, null, 'opening_balance', 'in', '100.00', '2026-05-01 08:00:00');
         $this->movement($finance, $source, $transfer, 'transfer_out', 'out', '40.00', '2026-05-10 10:00:00', 'out');
         $this->movement($finance, $destination, $transfer, 'transfer_in', 'in', '40.00', '2026-05-10 10:00:00', 'in');
 
-        $response = $this->actingAs($finance)->get(route('cashflow.index'));
+        $response = $this->actingAs($finance)->get(route('cashflow.index', ['period' => 'all']));
 
         $response->assertOk()
+            ->assertSee('aria-label="Pilih periode"', false)
+            ->assertSee('data-period-picker', false)
+            ->assertSee('cashflow-period-date-from')
+            ->assertSee('cashflow-period-date-to')
             ->assertSee('Kas Sumber')
             ->assertSee('Transfer keluar')
             ->assertSee('Transfer masuk')
-            ->assertSee('TRF/202605/0001');
-        $this->assertSame('-40.00', $source->ledgerBalance());
+            ->assertSee('TRF/202605/0001')
+            ->assertSee('id="cashflow-filter-form"', false)
+            ->assertSee('class="relative mt-4 rounded-2xl border border-border-subtle bg-surface p-3 sm:p-4"', false)
+            ->assertSee('divide-y divide-slate-100 rounded-2xl border border-border-subtle bg-surface', false);
+        $response->assertSee('Saldo saat ini');
+        $this->assertSame('100.00', $response->viewData('currentBalance'));
+        $this->assertSame('60.00', $source->ledgerBalance());
         $this->assertSame('40.00', $destination->ledgerBalance());
+    }
+
+    public function test_cashflow_distinguishes_current_period_end_and_running_balances(): void
+    {
+        $finance = $this->userWithRole('keuangan_sarpras');
+        $account = CashAccount::factory()->create(['name' => 'Kas Terpilih']);
+        $otherAccount = CashAccount::factory()->create(['name' => 'Kas Lain']);
+        $this->movement($finance, $account, null, 'opening_balance', 'in', '100.00', '2026-05-01 08:00:00');
+        $this->movement($finance, $account, null, 'income', 'in', '20.00', '2026-05-10 08:00:00');
+        $this->movement($finance, $account, null, 'expense', 'out', '10.00', '2026-05-15 08:00:00');
+        $this->movement($finance, $account, null, 'transfer_out', 'out', '25.00', '2026-05-20 08:00:00', 'out');
+        $this->movement($finance, $account, null, 'income', 'in', '50.00', '2026-06-01 08:00:00');
+        $this->movement($finance, $otherAccount, null, 'income', 'in', '500.00', '2026-05-10 08:00:00');
+
+        $response = $this->actingAs($finance)->get(route('cashflow.index', [
+            'cash_account_ids' => [$account->id],
+            'date_from' => '2026-05-01',
+            'date_to' => '2026-05-31',
+            'quick_filter' => 'transfer',
+        ]));
+
+        $response->assertOk()
+            ->assertSee('Saldo saat ini')
+            ->assertSee('Saldo akhir periode')
+            ->assertSee('Transfer internal')
+            ->assertSee('Saldo berjalan');
+        $this->assertSame('135.00', $response->viewData('currentBalance'));
+        $this->assertSame('85.00', $response->viewData('periodEndBalance'));
+        $this->assertSame('120.00', $response->viewData('periodTotals')['cash_in']);
+        $this->assertSame('35.00', $response->viewData('periodTotals')['cash_out']);
+        $this->assertSame(['transfer_out'], $response->viewData('movements')->getCollection()->pluck('kind')->all());
+    }
+
+    public function test_cashflow_defaults_to_current_month_and_all_periods_remains_available(): void
+    {
+        $finance = $this->userWithRole('keuangan_sarpras');
+        $account = CashAccount::factory()->create();
+        $previousMonth = now()->startOfMonth()->subDay()->setTime(8, 0);
+        $currentMonth = now()->startOfMonth()->setTime(9, 0);
+        $this->movement($finance, $account, null, 'income', 'in', '10.00', $previousMonth->toDateTimeString());
+        $this->movement($finance, $account, null, 'income', 'in', '20.00', $currentMonth->toDateTimeString());
+
+        $defaultPeriod = $this->actingAs($finance)->get(route('cashflow.index'))->assertOk();
+
+        $this->assertSame(now()->startOfMonth()->toDateString(), $defaultPeriod->viewData('filters')['date_from']);
+        $this->assertSame(now()->toDateString(), $defaultPeriod->viewData('filters')['date_to']);
+        $this->assertSame(1, $defaultPeriod->viewData('movements')->total());
+        $this->assertSame('20.00', $defaultPeriod->viewData('periodTotals')['cash_in']);
+
+        $allPeriods = $this->get(route('cashflow.index', ['period' => 'all']))->assertOk();
+
+        $this->assertSame('all', $allPeriods->viewData('filters')['period']);
+        $this->assertArrayNotHasKey('date_from', $allPeriods->viewData('filters'));
+        $this->assertArrayNotHasKey('date_to', $allPeriods->viewData('filters'));
+        $this->assertSame(2, $allPeriods->viewData('movements')->total());
+        $this->assertSame('30.00', $allPeriods->viewData('periodTotals')['cash_in']);
+
+        $customPeriod = $this->get(route('cashflow.index', [
+            'period' => 'all',
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]))->assertOk();
+
+        $this->assertArrayNotHasKey('period', $customPeriod->viewData('filters'));
+        $this->assertSame(now()->toDateString(), $customPeriod->viewData('filters')['date_from']);
+        $this->assertSame('20.00', $customPeriod->viewData('periodTotals')['cash_in']);
+    }
+
+    public function test_cashflow_quick_filters_use_cash_direction_and_keep_transfers_distinct(): void
+    {
+        $finance = $this->userWithRole('keuangan_sarpras');
+        $account = CashAccount::factory()->create();
+        $this->movement($finance, $account, null, 'income', 'in', '10.00', '2026-05-10 08:00:00');
+        $this->movement($finance, $account, null, 'transfer_in', 'in', '20.00', '2026-05-11 08:00:00', 'in');
+        $this->movement($finance, $account, null, 'expense', 'out', '5.00', '2026-05-12 08:00:00');
+        $this->movement($finance, $account, null, 'transfer_out', 'out', '8.00', '2026-05-13 08:00:00', 'out');
+
+        foreach ([
+            'in' => ['income', 'transfer_in'],
+            'out' => ['expense', 'transfer_out'],
+            'transfer' => ['transfer_in', 'transfer_out'],
+        ] as $filter => $expectedKinds) {
+            $response = $this->actingAs($finance)->get(route('cashflow.index', ['quick_filter' => $filter, 'period' => 'all']));
+            $response->assertOk();
+            $this->assertSame($expectedKinds, $response->viewData('movements')->getCollection()->sortBy('kind')->pluck('kind')->values()->all());
+        }
     }
 
     public function test_cashflow_filter_groups_combine_with_and_and_values_within_each_group_combine_with_or(): void
@@ -58,7 +154,13 @@ class CashflowTest extends TestCase
 
         $response = $this->actingAs($finance)->get($url);
 
-        $response->assertOk()->assertSee($firstTransfer->number)->assertSee($secondTransfer->number);
+        $response->assertOk()
+            ->assertSee($firstTransfer->number)
+            ->assertSee($secondTransfer->number)
+            ->assertSee('cashflow-period-date-from')
+            ->assertSee('cashflow-period-date-to')
+            ->assertSee('name="date_from" value="2026-05-11"', false)
+            ->assertSee('name="date_to" value="2026-05-14"', false);
         $movements = $response->viewData('movements');
         $this->assertSame(2, $movements->total());
         $this->assertSame(['transfer_in', 'transfer_out'], $movements->getCollection()->pluck('kind')->sort()->values()->all());
@@ -75,11 +177,11 @@ class CashflowTest extends TestCase
             $this->movement($finance, $account, null, 'income', 'in', '1.00', '2026-05-'.$day.' 08:00:00');
         }
 
-        $pageOne = $this->actingAs($finance)->get(route('cashflow.index'));
+        $pageOne = $this->actingAs($finance)->get(route('cashflow.index', ['period' => 'all']));
         $pageOne->assertOk();
         $this->assertSame(1020.0, (float) $pageOne->viewData('movements')->first()->running_balance);
 
-        $pageTwo = $this->get(route('cashflow.index', ['page' => 2]));
+        $pageTwo = $this->get(route('cashflow.index', ['period' => 'all', 'page' => 2]));
         $pageTwo->assertOk();
         $this->assertSame(1000.0, (float) $pageTwo->viewData('movements')->first()->running_balance);
         $this->assertSame('1020.00', $account->ledgerBalance());

@@ -10,6 +10,15 @@ class AuthenticationTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_login_form_has_password_visibility_toggle(): void
+    {
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertSee('data-password-visibility-toggle', false)
+            ->assertSee('data-password-show-icon', false)
+            ->assertSee('data-password-hide-icon', false);
+    }
+
     public function test_user_can_log_in_with_valid_credentials(): void
     {
         $user = User::factory()->create(['password' => 'Secure password 123']);
@@ -24,7 +33,12 @@ class AuthenticationTest extends TestCase
     {
         $user = User::factory()->create(['password' => 'Secure password 123']);
         $this->from(route('login'))->post(route('login'), ['email' => $user->email, 'password' => 'incorrect'])->assertSessionHasErrors(['email' => 'Email atau kata sandi tidak cocok.']);
-        $this->from(route('login'))->post(route('login'), ['email' => 'missing@example.test', 'password' => 'incorrect'])->assertSessionHasErrors(['email' => 'Email atau kata sandi tidak cocok.']);
+        $this->followingRedirects()
+            ->from(route('login'))
+            ->post(route('login'), ['email' => 'missing@example.test', 'password' => 'incorrect'])
+            ->assertOk()
+            ->assertSee('aria-describedby="email-error"', false)
+            ->assertSee('id="email-error" role="alert"', false);
         $this->assertDatabaseCount('audit_logs', 2);
         $this->assertGuest();
     }

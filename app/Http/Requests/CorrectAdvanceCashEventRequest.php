@@ -11,6 +11,17 @@ use Illuminate\Validation\Rule;
 
 class CorrectAdvanceCashEventRequest extends FormRequest
 {
+    protected $errorBag = 'cashEventCorrection';
+
+    protected function prepareForValidation(): void
+    {
+        $transaction = $this->route('transaction');
+
+        if ($transaction instanceof Transaction) {
+            $this->errorBag .= '-'.$transaction->public_id;
+        }
+    }
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -45,6 +56,28 @@ class CorrectAdvanceCashEventRequest extends FormRequest
             'correction_reason' => ['required', 'string', 'min:5', 'max:5000'],
             'allow_negative' => ['sometimes', 'boolean'],
             'override_reason' => [Rule::requiredIf(fn (): bool => $this->boolean('allow_negative')), 'nullable', 'string', 'max:5000'],
+        ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'advance_event_key.required' => 'Kunci koreksi tidak tersedia. Muat ulang halaman lalu coba lagi.',
+            'advance_event_key.uuid' => 'Kunci koreksi tidak valid. Muat ulang halaman lalu coba lagi.',
+            'cash_account_id.required' => 'Rekening kas wajib dipilih.',
+            'cash_account_id.exists' => 'Rekening kas tidak aktif atau tidak tersedia.',
+            'amount.required' => 'Nominal pengganti wajib diisi.',
+            'amount.regex' => 'Nominal pengganti harus positif dan maksimal dua angka desimal.',
+            'amount.gt' => 'Nominal pengganti harus lebih dari Rp 0.',
+            'occurred_at.required' => 'Tanggal koreksi wajib diisi.',
+            'occurred_at.date_format' => 'Tanggal dan waktu koreksi tidak valid.',
+            'occurred_at.before_or_equal' => 'Tanggal koreksi tidak boleh di masa depan.',
+            'correction_reason.required' => 'Alasan koreksi wajib diisi.',
+            'correction_reason.min' => 'Alasan koreksi harus berisi minimal 5 karakter.',
+            'correction_reason.max' => 'Alasan koreksi maksimal 5000 karakter.',
+            'override_reason.required' => 'Alasan override saldo negatif wajib diisi.',
+            'override_reason.max' => 'Alasan override maksimal 5000 karakter.',
         ];
     }
 }

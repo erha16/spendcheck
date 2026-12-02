@@ -53,9 +53,31 @@ class MasterDataManagementTest extends TestCase
         $this->actingAs($this->administrator());
 
         foreach (['categories', 'subcategories', 'activities', 'vendors', 'cash-accounts', 'fund-sources', 'payment-methods'] as $resource) {
-            $this->get(route('admin.master.index', ['resource' => $resource]))->assertOk();
-            $this->get(route('admin.master.create', ['resource' => $resource]))->assertOk();
+            $listResponse = $this->get(route('admin.master.index', ['resource' => $resource]))->assertOk();
+            if ($resource === 'categories') {
+                $listResponse->assertSee('role="region"', false)
+                    ->assertSee('aria-label="Daftar kategori, tabel dapat digulir horizontal"', false);
+            }
+            $formResponse = $this->get(route('admin.master.create', ['resource' => $resource]));
+            $formResponse->assertOk();
+            if ($resource === 'activities') {
+                $formResponse->assertSee('data-date-picker-toggle', false)
+                    ->assertSee('data-date-picker-panel', false);
+            }
         }
+    }
+
+    public function test_master_data_search_empty_state_explains_query_and_offers_a_reset(): void
+    {
+        Category::factory()->create(['name' => 'Kategori yang tersedia']);
+
+        $this->actingAs($this->administrator())
+            ->get(route('admin.master.index', ['resource' => 'categories', 'search' => 'no-such-category']))
+            ->assertOk()
+            ->assertSee('Tidak ada kategori yang cocok dengan pencarian “no-such-category”.')
+            ->assertSee('Hapus pencarian')
+            ->assertSee('href="'.route('admin.master.index', ['resource' => 'categories']).'"', false)
+            ->assertDontSee('Kategori yang tersedia');
     }
 
     public function test_approved_role_matrix_controls_master_routes_and_mutations(): void
@@ -174,7 +196,12 @@ class MasterDataManagementTest extends TestCase
             ->post(route('admin.master.store', ['resource' => 'categories']), ['code' => 'OPS', 'name' => 'Operasional'])
             ->assertRedirect();
 
-        $this->post(route('admin.master.store', ['resource' => 'categories']), ['code' => 'OPS', 'name' => 'Lainnya'])->assertSessionHasErrors('code');
+        $this->followingRedirects()
+            ->from(route('admin.master.create', ['resource' => 'categories']))
+            ->post(route('admin.master.store', ['resource' => 'categories']), ['code' => 'OPS', 'name' => 'Lainnya'])
+            ->assertOk()
+            ->assertSee('aria-describedby="code-error"', false)
+            ->assertSee('id="code-error" role="alert"', false);
         $this->post(route('admin.master.store', ['resource' => 'categories']), ['code' => 'OTHER', 'name' => 'Operasional'])->assertSessionHasErrors('name');
     }
 

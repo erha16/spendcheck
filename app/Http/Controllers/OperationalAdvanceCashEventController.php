@@ -11,6 +11,7 @@ use App\Models\OperationalAdvance;
 use App\Models\Transaction;
 use App\Services\OperationalAdvanceReconciliationService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Validation\ValidationException;
 
 class OperationalAdvanceCashEventController extends Controller
 {
@@ -31,7 +32,11 @@ class OperationalAdvanceCashEventController extends Controller
         Transaction $transaction,
         OperationalAdvanceReconciliationService $workflow,
     ): RedirectResponse {
-        $workflow->receiveReturn($operationalAdvance, $transaction, $request->user(), (int) $request->validated('cash_account_id'));
+        try {
+            $workflow->receiveReturn($operationalAdvance, $transaction, $request->user(), (int) $request->validated('cash_account_id'));
+        } catch (ValidationException $exception) {
+            throw $exception->errorBag('advanceReturnReceive-'.$transaction->public_id);
+        }
 
         return redirect()->route('operational-advances.show', $operationalAdvance)
             ->with('status', 'Pengembalian bon diverifikasi dan dicatat sebagai kas masuk.');
@@ -43,7 +48,11 @@ class OperationalAdvanceCashEventController extends Controller
         Transaction $transaction,
         OperationalAdvanceReconciliationService $workflow,
     ): RedirectResponse {
-        $workflow->rejectReturn($operationalAdvance, $transaction, $request->user(), $request->validated('reason'));
+        try {
+            $workflow->rejectReturn($operationalAdvance, $transaction, $request->user(), $request->validated('reason'));
+        } catch (ValidationException $exception) {
+            throw $exception->errorBag('advanceReturnReject-'.$transaction->public_id);
+        }
 
         return redirect()->route('operational-advances.show', $operationalAdvance)
             ->with('status', 'Pengajuan pengembalian bon ditolak dengan alasan tercatat.');
@@ -54,7 +63,11 @@ class OperationalAdvanceCashEventController extends Controller
         OperationalAdvance $operationalAdvance,
         OperationalAdvanceReconciliationService $workflow,
     ): RedirectResponse {
-        $workflow->payReimbursement($operationalAdvance, $request->user(), $request->validated());
+        try {
+            $workflow->payReimbursement($operationalAdvance, $request->user(), $request->validated());
+        } catch (ValidationException $exception) {
+            throw $exception->errorBag('advanceReimbursement');
+        }
 
         return redirect()->route('operational-advances.show', $operationalAdvance)
             ->with('status', 'Pembayaran penggantian kepada penerima dicatat sebagai kas keluar.');
@@ -66,7 +79,11 @@ class OperationalAdvanceCashEventController extends Controller
         Transaction $transaction,
         OperationalAdvanceReconciliationService $workflow,
     ): RedirectResponse {
-        $workflow->correctCashEvent($transaction, $request->user(), $request->validated());
+        try {
+            $workflow->correctCashEvent($transaction, $request->user(), $request->validated());
+        } catch (ValidationException $exception) {
+            throw $exception->errorBag('cashEventCorrection-'.$transaction->public_id);
+        }
 
         return redirect()->route('operational-advances.show', $operationalAdvance)
             ->with('status', 'Cash event bon dikoreksi melalui reversal dan transaksi pengganti.');

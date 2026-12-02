@@ -42,9 +42,63 @@ class OperationalAdvanceAccessTest extends TestCase
         $this->get(route('operational-advances.show', $advance))->assertOk()->assertSee($advance->number);
         $this->get(route('operational-advances.show', $otherAdvance))->assertNotFound();
 
-        $this->get(route('operational-advances.index'))->assertOk()->assertSee($advance->number)->assertDontSee($otherAdvance->number);
+        $this->get(route('operational-advances.index'))
+            ->assertOk()
+            ->assertSee($advance->number)
+            ->assertDontSee($otherAdvance->number)
+            ->assertSee('id="advance-filter-period-from"', false)
+            ->assertSee('id="advance-filter-period-to"', false)
+            ->assertSee('2xl:hidden', false)
+            ->assertSee('hidden overflow-x-auto 2xl:block', false)
+            ->assertSee('role="region"', false)
+            ->assertSee('aria-label="Daftar bon operasional, tabel lebar dapat digulir horizontal"', false)
+            ->assertSee('class="relative mt-6 rounded-2xl border border-border-subtle bg-surface p-3 sm:p-4"', false)
+            ->assertSee('class="mt-8 overflow-hidden rounded-2xl border border-border-subtle bg-surface"', false);
         $this->assertDatabaseCount('cash_movements', 0);
         $this->assertDatabaseCount('transactions', 0);
+    }
+
+    public function test_advance_create_form_keeps_its_draft_action_above_mobile_navigation(): void
+    {
+        $driver = $this->userWithRole('driver');
+
+        $response = $this->actingAs($driver)->get(route('operational-advances.create'));
+
+        $response->assertOk()
+            ->assertSee('data-advance-submit-bar', false)
+            ->assertSee('border-t border-border-subtle bg-surface/95 shadow-sticky-footer', false)
+            ->assertSee('bottom-[calc(4rem+env(safe-area-inset-bottom))]', false)
+            ->assertSee('sm:pb-[calc(9rem+env(safe-area-inset-bottom))]', false)
+            ->assertSee('lg:static', false)
+            ->assertSee('Simpan draft');
+    }
+
+    public function test_advance_validation_errors_are_linked_to_fields_and_preserve_input(): void
+    {
+        $driver = $this->userWithRole('driver');
+        $createUrl = route('operational-advances.create');
+
+        $response = $this->actingAs($driver)
+            ->from($createUrl)
+            ->followingRedirects()
+            ->post(route('operational-advances.store'), [
+                'purpose' => '',
+                'requested_amount' => '0',
+                'due_date' => '',
+                'activity_id' => 999999,
+            ]);
+
+        $response->assertOk()
+            ->assertSee('aria-describedby="advance-purpose-error"', false)
+            ->assertSee('id="advance-purpose-error" role="alert"', false)
+            ->assertSee('aria-describedby="advance-requested-amount-error"', false)
+            ->assertSee('Nominal yang diajukan harus lebih dari Rp 0.')
+            ->assertSee('aria-describedby="operational-advance-due-date-error"', false)
+            ->assertDontSee('name="planned_cash_account_id"', false)
+            ->assertSee('aria-describedby="advance-activity-error"', false)
+            ->assertSee('value="0"', false);
+
+        $this->assertDatabaseCount('operational_advances', 0);
     }
 
     public function test_petugas_can_only_cancel_their_own_unsubmitted_draft(): void
@@ -71,6 +125,11 @@ class OperationalAdvanceAccessTest extends TestCase
             ->assertRedirect();
         $advance = OperationalAdvance::query()->where('requester_user_id', $requester->id)->firstOrFail();
         $this->post(route('operational-advances.submit', $advance))->assertRedirect();
+
+        $this->actingAs($finance)->get(route('operational-advances.show', $advance))
+            ->assertOk()
+            ->assertSee('name="approved_amount"', false)
+            ->assertSee('class="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"', false);
 
         $this->actingAs($finance)->post(route('operational-advances.approve', $advance), ['approved_amount' => '800.00'])
             ->assertRedirect();

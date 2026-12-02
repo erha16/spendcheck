@@ -15,6 +15,7 @@ use App\Models\FundSource;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
 use App\Models\TransactionAttachment;
+use App\Models\TransactionItem;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Services\TransactionWorkflow;
@@ -43,6 +44,8 @@ class TransactionController extends Controller
         ]);
 
         $transactions = $this->visibleTransactions($request->user())
+            ->whereNull('operational_advance_id')
+            ->whereNull('reimbursement_claim_id')
             ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->where(fn (Builder $query) => $query
                 ->where('number', 'like', '%'.$search.'%')
                 ->orWhere('description', 'like', '%'.$search.'%')))
@@ -72,7 +75,7 @@ class TransactionController extends Controller
             Gate::authorize('transactions.'.$type.'.create');
         }
 
-        $viewData = [...$this->formData($request->user()), 'transaction' => new Transaction, 'type' => $type];
+        $viewData = [...$this->formData($request->user(), $type), 'transaction' => new Transaction, 'type' => $type];
 
         return view($type === 'transfer' ? 'transactions.transfer-form' : 'transactions.form', $viewData);
     }
@@ -92,7 +95,7 @@ class TransactionController extends Controller
             'canceller:id,name', 'negativeBalanceOverrideBy:id,name', 'paymentMethod', 'sourceCashAccount',
             'destinationCashAccount', 'vendor', 'fundSource', 'items.category', 'items.subcategory', 'items.activity',
             'attachments.uploader:id,name', 'movements.cashAccount', 'reversalOf', 'replacementRevision.corrector:id,name',
-            'replacementRevision.replacement', 'revisions.corrector:id,name', 'revisions.replacement',
+            'replacementRevision.replacement', 'revisions.corrector:id,name', 'revisions.replacement', 'operationalAdvance',
         ]);
         $auditLogs = AuditLog::query()
             ->with('user:id,name')
@@ -109,10 +112,11 @@ class TransactionController extends Controller
         $this->authorizeView($request->user(), $transaction);
         abort_unless($request->user()->hasRole('keuangan_sarpras'), 403);
         Gate::authorize('transactions.correct');
-        abort_unless($transaction->type !== 'advance_payout', 404);
+        abort_unless($transaction->operational_advance_id === null
+            && in_array($transaction->type, ['income', 'expense', 'transfer'], true), 404);
         abort_unless($transaction->status === 'posted' && ! $transaction->replacements()->exists(), 404);
         $transaction->load(['items', 'attachments']);
-        $viewData = [...$this->formData($request->user()), 'transaction' => $transaction, 'type' => $transaction->type, 'correctionOriginal' => $transaction];
+        $viewData = [...$this->formData($request->user(), $transaction->type), 'transaction' => $transaction, 'type' => $transaction->type, 'correctionOriginal' => $transaction];
 
         return view($transaction->type === 'transfer' ? 'transactions.transfer-form' : 'transactions.form', $viewData);
     }
@@ -131,7 +135,7 @@ class TransactionController extends Controller
     {
         $this->authorizeEdit($request->user(), $transaction);
 
-        $viewData = [...$this->formData($request->user()), 'transaction' => $transaction->load('items', 'attachments'), 'type' => $transaction->type];
+        $viewData = [...$this->formData($request->user(), $transaction->type), 'transaction' => $transaction->load('items', 'attachments'), 'type' => $transaction->type];
 
         return view($transaction->type === 'transfer' ? 'transactions.transfer-form' : 'transactions.form', $viewData);
     }
@@ -154,7 +158,9 @@ class TransactionController extends Controller
     public function reviewQueue(): View
     {
         Gate::authorize('transactions.review');
-        $transactions = Transaction::query()->where('status', 'submitted')->with(['creator:id,name', 'responsibleUser:id,name'])
+        $transactions = Transaction::query()->whereNull('operational_advance_id')
+            ->whereIn('type', ['income', 'expense', 'transfer'])
+            ->where('status', 'submitted')->with(['creator:id,name', 'responsibleUser:id,name'])
             ->latest('submitted_at')->paginate(15);
 
         return view('transactions.review-queue', compact('transactions'));
@@ -236,18 +242,56 @@ class TransactionController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function formData(User $user): array
+    private function formData(User $user, ?string $type = null): array
     {
         $accounts = CashAccount::query()->when($user->hasRole('petugas_sarpras'), fn (Builder $query) => $query->where('is_active', true))
-            ->orderBy('name')->get(['id', 'name', 'is_active']);
+            ->orderBy('name')->get(['id', 'name', 'type', 'is_active']);
+
+        if ($user->can('cashflow.view')) {
+            $accounts->each(fn (CashAccount $account) => $account->setAttribute('display_balance', $account->ledgerBalance()));
+        }
+
+        $categoryUsage = $type === 'expense' ? TransactionItem::query()->selectRaw('category_id, COUNT(*) AS usage_count')
+            ->whereNotNull('category_id')
+            ->whereHas('transaction', fn (Builder $query) => $query->where('created_by', $user->id)->where('type', 'expense'))
+            ->whereHas('category', fn (Builder $query) => $query->where('is_active', true))
+            ->groupBy('category_id')->orderByDesc('usage_count')->pluck('usage_count', 'category_id') : collect();
+
+        $subcategoryUsage = $type === 'expense' ? TransactionItem::query()->selectRaw('subcategory_id, COUNT(*) AS usage_count')
+            ->whereNotNull('subcategory_id')
+            ->whereHas('transaction', fn (Builder $query) => $query->where('created_by', $user->id)->where('type', 'expense'))
+            ->whereHas('subcategory', fn (Builder $query) => $query->where('is_active', true))
+            ->groupBy('subcategory_id')->orderByDesc('usage_count')->pluck('usage_count', 'subcategory_id') : collect();
+
+        $categories = $type === 'expense' ? Category::query()->where('is_active', true)
+            ->with(['subcategories' => fn (HasMany $query) => $query->where('is_active', true)->orderBy('name')])
+            ->orderBy('name')->get(['id', 'name']) : collect();
+        $frequentPicks = collect();
+        foreach ($categoryUsage as $categoryId => $count) {
+            $category = $categories->firstWhere('id', (int) $categoryId);
+            if ($category) {
+                $frequentPicks->push(['type' => 'category', 'category_id' => (int) $categoryId, 'subcategory_id' => null, 'name' => $category->name, 'parent_name' => null, 'usage_count' => (int) $count]);
+            }
+        }
+        foreach ($subcategoryUsage as $subcategoryId => $count) {
+            foreach ($categories as $category) {
+                $subcategory = $category->subcategories->firstWhere('id', (int) $subcategoryId);
+                if ($subcategory) {
+                    $frequentPicks->push(['type' => 'subcategory', 'category_id' => $category->id, 'subcategory_id' => $subcategory->id, 'name' => $subcategory->name, 'parent_name' => $category->name, 'usage_count' => (int) $count]);
+                    break;
+                }
+            }
+        }
+        $frequentPicks = $frequentPicks->sortByDesc('usage_count')->take(8)->values();
 
         return [
             'users' => User::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'cashAccounts' => $accounts,
+            'frequentPicks' => $frequentPicks,
             'paymentMethods' => PaymentMethod::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'fundSources' => FundSource::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'vendors' => Vendor::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
-            'categories' => Category::query()->where('is_active', true)->with(['subcategories' => fn (HasMany $query) => $query->where('is_active', true)->orderBy('name')])->orderBy('name')->get(['id', 'name']),
+            'categories' => $categories,
             'activities' => Activity::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
         ];
     }

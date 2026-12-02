@@ -84,6 +84,10 @@ class TransactionWorkflow
     {
         return DB::transaction(function () use ($transaction, $actor): Transaction {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
+            if ($lockedTransaction->operational_advance_id !== null
+                || ! in_array($lockedTransaction->type, ['income', 'expense', 'transfer'], true)) {
+                throw ValidationException::withMessages(['transaction' => 'Event kas bon hanya dapat diajukan melalui alur bon operasional.']);
+            }
             if ($lockedTransaction->created_by !== $actor->id || ! in_array($lockedTransaction->status, ['draft', 'revision_requested'], true)) {
                 throw ValidationException::withMessages(['transaction' => 'Transaksi ini tidak dapat diajukan oleh Anda.']);
             }
@@ -107,6 +111,10 @@ class TransactionWorkflow
     {
         return DB::transaction(function () use ($transaction, $reviewer, $decision, $reason): Transaction {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
+            if ($lockedTransaction->operational_advance_id !== null
+                || ! in_array($lockedTransaction->type, ['income', 'expense', 'transfer'], true)) {
+                throw ValidationException::withMessages(['transaction' => 'Event kas bon hanya dapat diperiksa melalui alur bon operasional.']);
+            }
             if ($lockedTransaction->status !== 'submitted') {
                 throw ValidationException::withMessages(['transaction' => 'Hanya transaksi yang diajukan yang dapat diperiksa.']);
             }
@@ -134,6 +142,10 @@ class TransactionWorkflow
     {
         return DB::transaction(function () use ($transaction, $actor, $reason): Transaction {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
+            if ($lockedTransaction->operational_advance_id !== null
+                || ! in_array($lockedTransaction->type, ['income', 'expense', 'transfer'], true)) {
+                throw ValidationException::withMessages(['transaction' => 'Event kas bon hanya dapat dibatalkan melalui alur bon operasional.']);
+            }
             if ($lockedTransaction->status !== 'draft') {
                 throw ValidationException::withMessages(['transaction' => 'Hanya draft yang dapat dibatalkan.']);
             }
@@ -162,6 +174,10 @@ class TransactionWorkflow
     {
         return DB::transaction(function () use ($transaction, $actor, $allowNegative, $overrideReason): Transaction {
             $lockedTransaction = Transaction::query()->with(['items', 'attachments'])->lockForUpdate()->findOrFail($transaction->id);
+            if ($lockedTransaction->operational_advance_id !== null
+                || ! in_array($lockedTransaction->type, ['income', 'expense', 'transfer'], true)) {
+                throw ValidationException::withMessages(['transaction' => 'Event kas bon hanya dapat diposting melalui alur bon operasional.']);
+            }
             if ($lockedTransaction->status !== 'submitted') {
                 throw ValidationException::withMessages(['transaction' => 'Transaksi hanya dapat diposting setelah diajukan.']);
             }
@@ -244,6 +260,9 @@ class TransactionWorkflow
     /** @param array<string, mixed> $data */
     public function correct(Transaction $original, User $actor, array $data, string $reason, bool $allowNegative = false, ?string $overrideReason = null): Transaction
     {
+        if ($original->operational_advance_id !== null || ! in_array($original->type, ['income', 'expense', 'transfer'], true)) {
+            throw ValidationException::withMessages(['transaction' => 'Event kas bon hanya dapat dikoreksi melalui alur bon operasional.']);
+        }
         if (! $actor->hasRole('keuangan_sarpras') || ! $actor->can('transactions.correct')) {
             throw ValidationException::withMessages(['transaction' => 'Anda tidak memiliki akses untuk mengoreksi transaksi.']);
         }
@@ -255,7 +274,9 @@ class TransactionWorkflow
         try {
             return DB::transaction(function () use ($original, $actor, $data, $reason, $allowNegative, $overrideReason): Transaction {
                 $lockedOriginal = Transaction::query()->with('items')->lockForUpdate()->findOrFail($original->id);
-                if ($lockedOriginal->status !== 'posted' || $lockedOriginal->type !== ($data['type'] ?? null)
+                if ($lockedOriginal->operational_advance_id !== null
+                    || ! in_array($lockedOriginal->type, ['income', 'expense', 'transfer'], true)
+                    || $lockedOriginal->status !== 'posted' || $lockedOriginal->type !== ($data['type'] ?? null)
                     || $lockedOriginal->replacements()->exists()) {
                     throw ValidationException::withMessages(['transaction' => 'Transaksi ini tidak dapat dikoreksi kembali atau datanya tidak sesuai.']);
                 }
@@ -481,7 +502,7 @@ class TransactionWorkflow
             'source_cash_account_id' => $isExpense || $isTransfer ? $data['source_cash_account_id'] : null,
             'destination_cash_account_id' => $isIncome || $isTransfer ? $data['destination_cash_account_id'] : null,
             'vendor_id' => $isExpense ? ($data['vendor_id'] ?? null) : null,
-            'fund_source_id' => $isExpense ? ($data['fund_source_id'] ?? null) : null,
+            'fund_source_id' => $isIncome ? ($data['fund_source_id'] ?? null) : null,
             'total_amount' => (string) $total,
         ], $items];
     }
@@ -551,7 +572,9 @@ class TransactionWorkflow
 
     private function assertEditable(Transaction $transaction, User $actor): void
     {
-        if (! in_array($transaction->status, ['draft', 'revision_requested'], true)) {
+        if ($transaction->operational_advance_id !== null
+            || ! in_array($transaction->type, ['income', 'expense', 'transfer'], true)
+            || ! in_array($transaction->status, ['draft', 'revision_requested'], true)) {
             throw ValidationException::withMessages(['transaction' => 'Transaksi ini tidak dapat diubah pada status sekarang.']);
         }
         if ($transaction->status === 'revision_requested' && $transaction->created_by !== $actor->id) {
@@ -567,11 +590,14 @@ class TransactionWorkflow
 
     private function validateForSubmission(Transaction $transaction): void
     {
-        if ($transaction->type === 'expense' && (! $transaction->items()->exists() || ! $transaction->fund_source_id || ! $transaction->source_cash_account_id)) {
-            throw ValidationException::withMessages(['transaction' => 'Pengeluaran memerlukan akun sumber, sumber dana, dan minimal satu item.']);
+        if ($transaction->type === 'expense' && (! $transaction->items()->exists() || ! $transaction->source_cash_account_id)) {
+            throw ValidationException::withMessages(['transaction' => 'Pengeluaran memerlukan akun sumber dan minimal satu item.']);
         }
-        if ($transaction->type === 'income' && ! $transaction->destination_cash_account_id) {
-            throw ValidationException::withMessages(['transaction' => 'Pemasukan memerlukan akun tujuan.']);
+        if ($transaction->type === 'income' && (! $transaction->destination_cash_account_id || ! $transaction->fund_source_id)) {
+            throw ValidationException::withMessages(['transaction' => 'Pemasukan memerlukan akun tujuan dan sumber dana.']);
+        }
+        if ($transaction->type === 'income' && ! $transaction->fundSource()->where('is_active', true)->exists()) {
+            throw ValidationException::withMessages(['fund_source_id' => 'Sumber dana harus aktif sebelum pemasukan diajukan.']);
         }
         if ($transaction->type === 'transfer' && (! $transaction->source_cash_account_id || ! $transaction->destination_cash_account_id
             || $transaction->source_cash_account_id === $transaction->destination_cash_account_id)) {
@@ -611,8 +637,8 @@ class TransactionWorkflow
             throw ValidationException::withMessages(['transaction' => 'Total transaksi tidak sesuai dengan rincian item.']);
         }
         if ($transaction->type === 'expense') {
-            if (! $transaction->fundSource()->where('is_active', true)->exists() || $transaction->items->isEmpty() || $transaction->attachments->isEmpty()) {
-                throw ValidationException::withMessages(['transaction' => 'Pengeluaran memerlukan sumber dana, item, dan minimal satu bukti sebelum posting.']);
+            if ($transaction->items->isEmpty() || $transaction->attachments->isEmpty()) {
+                throw ValidationException::withMessages(['transaction' => 'Pengeluaran memerlukan item dan minimal satu bukti sebelum posting.']);
             }
             if ($transaction->vendor_id !== null && ! $transaction->vendor()->where('is_active', true)->exists()) {
                 throw ValidationException::withMessages(['transaction' => 'Vendor yang dipilih sudah tidak aktif.']);
@@ -633,8 +659,9 @@ class TransactionWorkflow
                 throw ValidationException::withMessages(['transaction' => 'Berkas bukti tidak tersedia dan harus diunggah ulang.']);
             }
         }
-        if ($transaction->type === 'income' && ! $transaction->destinationCashAccount()->where('is_active', true)->exists()) {
-            throw ValidationException::withMessages(['destination_cash_account_id' => 'Akun kas tujuan harus aktif untuk pemasukan.']);
+        if ($transaction->type === 'income' && (! $transaction->destinationCashAccount()->where('is_active', true)->exists()
+            || ! $transaction->fundSource()->where('is_active', true)->exists())) {
+            throw ValidationException::withMessages(['fund_source_id' => 'Pemasukan memerlukan akun kas tujuan dan sumber dana aktif.']);
         }
         if ($transaction->type === 'transfer') {
             if ($transaction->items->isNotEmpty() || $transaction->vendor_id !== null || $transaction->fund_source_id !== null

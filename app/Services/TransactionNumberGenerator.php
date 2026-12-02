@@ -18,6 +18,7 @@ class TransactionNumberGenerator
             'advance_payout' => 'BPD',
             'advance_return' => 'BRT',
             'advance_repay' => 'BRP',
+            'reimburse_pay' => 'RBP',
             default => throw new InvalidArgumentException('Jenis transaksi tidak didukung.'),
         };
         $period = CarbonImmutable::parse($occurredAt)->format('Ym');

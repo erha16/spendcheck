@@ -83,7 +83,7 @@ class OperationalAdvanceDisbursementTest extends TestCase
             ->assertSee($transaction->number)
             ->assertSee($account->name);
 
-        $this->get(route('cashflow.index', ['movement_kinds' => ['advance_payout']]))
+        $this->get(route('cashflow.index', ['movement_kinds' => ['advance_payout'], 'period' => 'all']))
             ->assertOk()
             ->assertSee($transaction->number)
             ->assertSee('Pencairan bon');

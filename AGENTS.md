@@ -62,3 +62,11 @@ Batasi laporan akhir pada:
 4. Hasil test dan verifikasi.
 5. Kendala atau risiko.
 6. Konfirmasi tidak ada commit/push.
+
+## I. UI/UX dan design system
+
+- Sebelum mengubah UI/UX, baca `docs/design-system/README.md` serta panduan yang relevan untuk area tersebut.
+- Gunakan design token yang tersedia dan utamakan komponen Blade reusable yang sudah ada.
+- Ikuti panduan interaksi, responsif, UX writing, dan `DESIGN_CHECKLIST.md`.
+- Jangan memperkenalkan pola desain baru tanpa alasan yang dicatat; perbarui dokumentasi saat standar berubah.
+- Standardisasi atau redesign massal pada halaman existing memerlukan persetujuan pengguna terlebih dahulu.
