@@ -81,6 +81,7 @@ class MySqlTransactionNumberLockTest extends TestCase
 
         $user = User::factory()->create();
         $account = CashAccount::factory()->create();
+        $fundSource = FundSource::factory()->create();
         $paymentMethod = PaymentMethod::factory()->create();
         $occurredAt = now()->subDay();
         $transaction = Transaction::factory()->create([
@@ -92,7 +93,7 @@ class MySqlTransactionNumberLockTest extends TestCase
             'payment_method_id' => $paymentMethod->id,
             'source_cash_account_id' => null,
             'destination_cash_account_id' => $account->id,
-            'fund_source_id' => null,
+            'fund_source_id' => $fundSource->id,
             'total_amount' => '10.00',
             'status' => 'submitted',
         ]);
@@ -117,6 +118,7 @@ class MySqlTransactionNumberLockTest extends TestCase
             Transaction::query()->whereKey($transaction->id)->delete();
             DB::table('transaction_number_sequences')->where(['type' => 'income', 'period' => $occurredAt->format('Ym')])->delete();
             $account->delete();
+            $fundSource->delete();
             $paymentMethod->delete();
             $user->delete();
             DB::purge('mysql_lock_test');
@@ -136,11 +138,12 @@ class MySqlTransactionNumberLockTest extends TestCase
         $user = User::factory()->create();
         $user->roles()->attach(Role::query()->where('name', 'keuangan_sarpras')->firstOrFail());
         $account = CashAccount::factory()->create();
+        $fundSource = FundSource::factory()->create();
         $method = PaymentMethod::factory()->create();
         $transaction = Transaction::factory()->create([
             'type' => 'income', 'occurred_at' => '2026-05-20 10:00:00', 'description' => 'MySQL correction lock test.',
             'responsible_user_id' => $user->id, 'created_by' => $user->id, 'payment_method_id' => $method->id,
-            'source_cash_account_id' => null, 'destination_cash_account_id' => $account->id, 'total_amount' => '10.00',
+            'source_cash_account_id' => null, 'destination_cash_account_id' => $account->id, 'fund_source_id' => $fundSource->id, 'total_amount' => '10.00',
             'status' => 'posted', 'posted_by' => $user->id, 'posted_at' => now(),
         ]);
         $movement = CashMovement::create([
@@ -151,7 +154,7 @@ class MySqlTransactionNumberLockTest extends TestCase
         $correctionData = [
             'type' => 'income', 'occurred_at' => '2026-05-21 12:00:00', 'description' => 'Corrected MySQL income.',
             'responsible_user_id' => $user->id, 'payment_method_id' => $method->id, 'destination_cash_account_id' => $account->id,
-            'income_mode' => 'direct', 'income_amount' => '12.00',
+            'fund_source_id' => $fundSource->id, 'income_mode' => 'direct', 'income_amount' => '12.00',
         ];
 
         $primaryConnection = DB::connection('mysql');
@@ -198,6 +201,7 @@ class MySqlTransactionNumberLockTest extends TestCase
             $transaction->delete();
             DB::table('transaction_number_sequences')->where(['type' => 'income', 'period' => '202605'])->delete();
             $account->delete();
+            $fundSource->delete();
             $method->delete();
             $user->delete();
             DB::purge('mysql_lock_test');
@@ -418,11 +422,12 @@ class MySqlTransactionNumberLockTest extends TestCase
         $user = User::factory()->create();
         $user->roles()->attach(Role::query()->where('name', 'keuangan_sarpras')->firstOrFail());
         $account = CashAccount::factory()->create();
+        $fundSource = FundSource::factory()->create();
         $method = PaymentMethod::factory()->create();
         $transaction = Transaction::factory()->create([
             'type' => 'income', 'occurred_at' => '2026-11-21 10:00:00', 'description' => 'Concurrent duplicate posting.',
             'responsible_user_id' => $user->id, 'created_by' => $user->id, 'payment_method_id' => $method->id,
-            'source_cash_account_id' => null, 'destination_cash_account_id' => $account->id, 'total_amount' => '10.00',
+            'source_cash_account_id' => null, 'destination_cash_account_id' => $account->id, 'fund_source_id' => $fundSource->id, 'total_amount' => '10.00',
             'status' => 'submitted',
         ]);
         $primaryConnection = DB::connection('mysql');
@@ -457,7 +462,7 @@ class MySqlTransactionNumberLockTest extends TestCase
             if ($primaryConnection->transactionLevel() > 0) {
                 $primaryConnection->rollBack();
             }
-            $this->cleanupTransactions([$transaction], [$account], [$method], $user);
+            $this->cleanupTransactions([$transaction], [$account], [$method, $fundSource], $user);
             DB::purge('mysql_lock_test');
         }
     }

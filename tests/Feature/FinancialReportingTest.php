@@ -11,13 +11,23 @@ use App\Models\CashAccount;
 use App\Models\CashMovement;
 use App\Models\Category;
 use App\Models\OperationalAdvance;
+use App\Models\ReimbursementClaim;
+use App\Models\ReimbursementClaimAttachment;
+use App\Models\ReimbursementClaimItem;
+use App\Models\ReimbursementClaimStatus;
+use App\Models\ReimbursementClaimSubmission;
 use App\Models\Role;
 use App\Models\Subcategory;
 use App\Models\Transaction;
 use App\Models\TransactionAttachment;
 use App\Models\TransactionItem;
 use App\Models\User;
+use App\Services\AccountabilityPdfLayoutPlanner;
+use App\Services\AccountabilityReportDataset;
+use App\Services\FinancialReportAttachmentExporter;
 use App\Services\FinancialReportPackageExporter;
+use App\Services\FinancialReportService;
+use App\Services\MergedFinancialReportPdfExporter;
 use App\Services\MinimalPdfExporter;
 use App\Services\SpreadsheetNumber;
 use App\Services\XlsxExporter;
@@ -274,6 +284,9 @@ class FinancialReportingTest extends TestCase
             ->assertSee('hidden 2xl:block overflow-x-auto', false)
             ->assertSee('aria-label="Tabel arus kas aktual"', false)
             ->assertSee('aria-label="Tabel pengeluaran aktual"', false)
+            ->assertSee('Gabungkan dalam PDF')
+            ->assertSee('Sertakan file asli')
+            ->assertSee('data-pdf-audit-content', false)
             ->assertSee('aria-label="Tabel ringkasan bon"', false);
         $this->assertTrue($finance->can('transactions.view'));
         $this->assertTrue($finance->can('operational_advances.report'));
@@ -343,7 +356,6 @@ class FinancialReportingTest extends TestCase
         } finally {
             @unlink($xlsxPath);
         }
-
         $rows = [['Kolom A', 'Kolom B']];
         for ($index = 1; $index <= 140; $index++) {
             $rows[] = ['Pertanggungjawaban Rp 1.000.000', 'Kegiatan operasional Indonesia '.$index.' '.str_repeat('rincian ', 18)];
@@ -374,6 +386,53 @@ class FinancialReportingTest extends TestCase
         } finally {
             @unlink($pdfPath);
         }
+    }
+
+    public function test_report_export_attachment_modes_select_pdf_and_zip_outputs(): void
+    {
+        [$finance] = $this->accountedAdvance();
+        $filters = [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ];
+
+        $mergedPdf = $this->actingAs($finance)->get(route('reports.financial.export', [
+            'format' => 'pdf',
+            ...$filters,
+            'attachment_mode' => 'merged',
+        ]));
+        $mergedPdf->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'attachment; filename="laporan-keuangan-'.$filters['date_from'].'-'.$filters['date_to'].'-dengan-lampiran.pdf"');
+
+        foreach (['pdf', 'excel'] as $format) {
+            $originals = $this->get(route('reports.financial.export', [
+                'format' => $format,
+                ...$filters,
+                'attachment_mode' => 'originals',
+            ]));
+            $originals->assertDownload('laporan-keuangan-'.$filters['date_from'].'-'.$filters['date_to'].'-dengan-lampiran.zip');
+        }
+
+        $this->get(route('reports.financial.export', [
+            'format' => 'excel',
+            ...$filters,
+            'attachment_mode' => 'merged',
+        ]))->assertSessionHasErrors('attachment_mode');
+
+        $this->get(route('reports.financial.export', [
+            'format' => 'pdf',
+            ...$filters,
+            'report_type' => 'financial',
+            'attachment_mode' => 'zip',
+        ]))->assertSessionHasErrors('attachment_mode');
+
+        $this->get(route('reports.financial.export', [
+            'format' => 'pdf',
+            ...$filters,
+            'report_type' => 'accountability',
+            'attachment_mode' => 'merged',
+        ]))->assertSessionHasErrors('attachment_mode');
     }
 
     public function test_exports_can_package_multiple_transaction_and_bon_attachments_without_duplicates(): void
@@ -449,9 +508,9 @@ class FinancialReportingTest extends TestCase
         $this->assertNotFalse($outerZip->getFromName('Laporan.xlsx'));
         $manifest = (string) $outerZip->getFromName('Daftar-lampiran.txt');
         preg_match_all('/^(L-\d{3}) \|/m', $manifest, $manifestReferences);
-        $this->assertCount(6, $manifestReferences[1], 'Every distinct file, including a missing one, gets a stable reference.');
+        $this->assertCount(7, $manifestReferences[1], 'Every distinct file record, including a missing one, gets a stable reference.');
         $attachmentFiles = array_values(array_filter(array_map(fn (int $index): string => $outerZip->getNameIndex($index) ?: '', range(0, $outerZip->numFiles - 1)), fn (string $name): bool => str_starts_with($name, 'Lampiran/')));
-        $this->assertCount(5, $attachmentFiles, 'Duplicate checksums should share one archive entry, while the other originals stay included.');
+        $this->assertCount(6, $attachmentFiles, 'Distinct attachment records must remain separate even when their checksums match.');
         $xlsxContents = $outerZip->getFromName('Laporan.xlsx');
         $this->assertIsString($xlsxContents);
         $xlsxPath = tempnam(sys_get_temp_dir(), 'spendcheck-xlsx-test-');
@@ -465,7 +524,7 @@ class FinancialReportingTest extends TestCase
         foreach ($manifestReferences[1] as $reference) {
             $this->assertStringContainsString($reference, $worksheet);
             $hasFile = collect($attachmentFiles)->contains(fn (string $name): bool => str_starts_with($name, 'Lampiran/'.$reference.'/'));
-            $this->assertTrue($hasFile || $reference === 'L-004', 'Each reference must point to a file or a missing-file warning.');
+            $this->assertTrue($hasFile || $reference === 'L-005', 'Each reference must point to a file or a missing-file warning.');
         }
         $innerZip->close();
         $outerZip->close();
@@ -493,9 +552,589 @@ class FinancialReportingTest extends TestCase
             }
             $this->assertTrue($hasFile || str_contains($warnings, $reference), 'Each PDF reference must point to a packaged file or a warning.');
         }
-        $this->assertCount(5, array_filter(array_map(fn (int $index): string => $pdfZip->getNameIndex($index) ?: '', range(0, $pdfZip->numFiles - 1)), fn (string $name): bool => str_starts_with($name, 'Lampiran/')));
+        $this->assertCount(6, array_filter(array_map(fn (int $index): string => $pdfZip->getNameIndex($index) ?: '', range(0, $pdfZip->numFiles - 1)), fn (string $name): bool => str_starts_with($name, 'Lampiran/')));
         $pdfZip->close();
         @unlink($pdfPath);
+    }
+
+    public function test_merged_pdf_includes_index_hyperlinks_and_multipage_pdf_and_images(): void
+    {
+        require_once app_path('Support/fpdf_compat.php');
+        Storage::fake('local');
+
+        $sourcePdf = new \FPDF;
+        $sourcePdf->AddPage();
+        $sourcePdf->SetFont('Arial', '', 12);
+        $sourcePdf->Cell(40, 10, 'Bukti halaman satu');
+        $sourcePdf->AddPage();
+        $sourcePdf->Cell(40, 10, 'Bukti halaman dua');
+        $pdfBytes = $sourcePdf->Output('S');
+        $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0WQAAAAASUVORK5CYII=', true);
+        $jpgBytes = base64_decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAH/AP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAQUCaf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8B/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9oADAMBAAIAAwAAABAf/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPxB//8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPxB//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxB//9k=', true);
+        $this->assertIsString($pngBytes);
+        $this->assertIsString($jpgBytes);
+
+        $files = [
+            ['reference' => 'L-001', 'original_name' => 'struk.png', 'mime_type' => 'image/png', 'contents' => $pngBytes],
+            ['reference' => 'L-002', 'original_name' => 'nota.pdf', 'mime_type' => 'application/pdf', 'contents' => $pdfBytes],
+            ['reference' => 'L-003', 'original_name' => 'foto.jpg', 'mime_type' => 'image/jpeg', 'contents' => $jpgBytes],
+        ];
+        $attachments = [];
+        foreach ($files as $index => $file) {
+            $path = 'report-evidence/'.$index.'.'.pathinfo($file['original_name'], PATHINFO_EXTENSION);
+            Storage::disk('local')->put($path, $file['contents']);
+            $attachments[] = [
+                ...$file,
+                'disk' => 'local', 'path' => $path, 'size_bytes' => strlen($file['contents']), 'available' => true,
+                'transaction_number' => 'EXP/2026/0001', 'description' => 'Belanja operasional',
+            ];
+        }
+
+        $rows = [
+            ['Bagian', 'Tanggal', 'Jenis', 'Referensi', 'Uraian', 'Orang', 'Akun/Kategori', 'Kegiatan', 'Kas Masuk', 'Kas Keluar', 'Realisasi Beban', 'Sisa Pengembalian', 'Kewajiban Pembayaran', 'Jatuh Tempo', 'Hari Terlambat', 'Referensi lampiran'],
+            ['Ringkasan', '', '', '', 'Kas masuk', '', '', '', new SpreadsheetNumber('1000.00')],
+            ['Ringkasan', '', '', '', 'Kas keluar', '', '', '', '', new SpreadsheetNumber('500.00')],
+            ['Ringkasan', '', '', '', 'Realisasi beban', '', '', '', '', '', new SpreadsheetNumber('500.00')],
+            ['Ringkasan', '', '', '', 'Periode', '1-2 Desember 2026'],
+            ['Arus kas', now(), 'expense', 'EXP/2026/0001', 'Belanja operasional', 'Petugas', 'Kas Tunai', 'Kegiatan', '', new SpreadsheetNumber('500.00'), '', '', '', '', '', 'L-001, L-002, L-003'],
+            ['Realisasi beban', now(), 'expense', 'EXP/2026/0001', 'Belanja operasional', 'Petugas', 'Kategori', 'Kegiatan', '', '', new SpreadsheetNumber('500.00'), '', '', '', '', 'L-001, L-002, L-003'],
+            ['Kewajiban bon', now(), 'approved', 'BON/2026/0001', 'Bon operasional contoh', 'Driver', '', 'Kegiatan', '', '', new SpreadsheetNumber('0'), new SpreadsheetNumber('0'), new SpreadsheetNumber('500'), '', '', ''],
+        ];
+        $merged = app(MergedFinancialReportPdfExporter::class)->merge($rows, $attachments);
+
+        $this->assertIsString($merged);
+        $this->assertStringStartsWith('%PDF-', $merged);
+        $this->assertTrue(str_contains($merged, '/Count 9'), 'The audit cover, three sections, index and four evidence pages should be present.');
+        $this->assertStringContainsString('/Subtype /Link', $merged);
+        $this->assertStringContainsString('/Dest [', $merged);
+        $this->assertPdfTextContains($merged, 'B-001.1');
+        $this->assertPdfTextContains($merged, 'B-001.2');
+        $this->assertPdfTextContains($merged, 'B-001.3');
+    }
+
+    public function test_accountability_export_renders_transaction_metadata_with_pdf_evidence_and_internal_return_links(): void
+    {
+        require_once app_path('Support/fpdf_compat.php');
+        [$finance, $recipient, $account, $category] = $this->accountedAdvance();
+        Storage::fake('local');
+        $transaction = Transaction::factory()->create([
+            'type' => 'expense',
+            'occurred_at' => now(),
+            'description' => 'Pembelian tinta dan kertas untuk rapat',
+            'responsible_user_id' => $recipient->id,
+            'source_cash_account_id' => $account->id,
+            'total_amount' => '125000.00',
+            'status' => 'posted',
+            'created_by' => $finance->id,
+        ]);
+        TransactionItem::factory()->create([
+            'transaction_id' => $transaction->id,
+            'description' => 'Tinta printer hitam',
+            'category_id' => $category->id,
+            'quantity' => '2.0000',
+            'unit' => 'botol',
+            'unit_price' => '45000.00',
+            'subtotal' => '90000.00',
+        ]);
+        TransactionItem::factory()->create([
+            'transaction_id' => $transaction->id,
+            'description' => 'Kertas A4 80 gsm',
+            'category_id' => $category->id,
+            'quantity' => '1.0000',
+            'unit' => 'rim',
+            'unit_price' => '35000.00',
+            'subtotal' => '35000.00',
+        ]);
+        CashMovement::factory()->create([
+            'cash_account_id' => $account->id,
+            'transaction_id' => $transaction->id,
+            'kind' => 'expense',
+            'direction' => 'out',
+            'amount' => '125000.00',
+            'created_by' => $finance->id,
+            'occurred_at' => now(),
+            'recorded_at' => now(),
+        ]);
+
+        $receipt = new \FPDF('P', 'mm', 'A4');
+        $receipt->AddPage();
+        $receipt->SetFont('Arial', 'B', 16);
+        $receipt->Cell(0, 12, 'NOTA TOKO SINTHESIS', 0, 1, 'C');
+        $receipt->SetFont('Arial', '', 10);
+        $receipt->Cell(0, 7, 'Tanggal: 2 Desember 2026', 0, 1);
+        $receipt->Cell(0, 7, 'Nomor nota: NOTA-UAT-1001', 0, 1);
+        $receipt->Cell(80, 7, 'Barang', 1);
+        $receipt->Cell(30, 7, 'Jumlah', 1);
+        $receipt->Cell(45, 7, 'Nominal', 1, 1);
+        $receipt->Cell(80, 7, 'Tinta printer hitam', 1);
+        $receipt->Cell(30, 7, '2 botol', 1);
+        $receipt->Cell(45, 7, 'Rp90.000', 1, 1);
+        $receipt->Cell(80, 7, 'Kertas A4 80 gsm', 1);
+        $receipt->Cell(30, 7, '1 rim', 1);
+        $receipt->Cell(45, 7, 'Rp35.000', 1, 1);
+        $receipt->SetFont('Arial', 'B', 11);
+        $receipt->Cell(110, 10, 'TOTAL', 1);
+        $receipt->Cell(45, 10, 'Rp125.000', 1, 1);
+        $receipt->SetFont('Arial', '', 8);
+        $receipt->Cell(0, 7, 'Dokumen sintetis untuk pengujian tata letak.', 0, 1);
+        $contents = $receipt->Output('S');
+        $path = 'transactions/'.$transaction->id.'/nota-sintetis.pdf';
+        Storage::disk('local')->put($path, $contents);
+        TransactionAttachment::factory()->create([
+            'transaction_id' => $transaction->id,
+            'original_name' => 'nota-sintetis-a4.pdf',
+            'disk' => 'local',
+            'path' => $path,
+            'mime_type' => 'application/pdf',
+            'size_bytes' => strlen($contents),
+            'checksum' => hash('sha256', $contents),
+            'uploaded_by' => $finance->id,
+        ]);
+
+        $query = http_build_query([
+            'report_type' => 'accountability',
+            'format' => 'pdf',
+            'evidence_layout' => 'adaptive',
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $response = $this->actingAs($finance)->get(route('reports.financial.export', ['format' => 'pdf']).'?'.$query);
+
+        $response->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'attachment; filename="laporan-pertanggungjawaban-'.now()->toDateString().'-'.now()->toDateString().'-adaptive.pdf"');
+        $contents = $response->getContent();
+        $this->assertIsString($contents);
+        $this->assertStringContainsString('/Subtype /Link', $contents);
+        $this->assertPdfTextContains($contents, 'Laporan Pertanggungjawaban');
+        $this->assertPdfTextContains($contents, $transaction->number);
+        $this->assertPdfTextContains($contents, 'Pembelian tinta dan kertas untuk rapat');
+        $this->assertPdfTextContains($contents, 'Tinta printer hitam');
+        $this->assertPdfTextContains($contents, 'Rp90.000');
+        $this->assertPdfTextContains($contents, 'Rp35.000');
+        $this->assertPdfTextContains($contents, 'nota-sintetis-a4.pdf');
+        $this->assertPdfTextContains($contents, 'Bukti transaksi');
+        $this->assertPdfTextContains($contents, 'Kembali ke ringkasan');
+        $this->assertPdfTextContains($contents, 'NOTA TOKO SINTHESIS');
+    }
+
+    public function test_accountability_layout_planner_selects_deterministic_modes_for_evidence_shapes(): void
+    {
+        $groups = [
+            ['key' => 'one', 'evidence_references' => ['R-001'], 'metadata' => [['Uraian', 'Belanja kecil']]],
+            ['key' => 'two', 'evidence_references' => ['R-002', 'R-003'], 'metadata' => [['Uraian', 'Belanja dengan dua bukti']]],
+            ['key' => 'three', 'evidence_references' => ['R-004', 'R-005'], 'metadata' => [['Uraian', 'Invoice PDF multipage']]],
+            ['key' => 'four', 'evidence_references' => ['R-006'], 'metadata' => [['Uraian', str_repeat('Rincian kegiatan administrasi yang panjang ', 8)]]],
+        ];
+        $evidence = [
+            'R-001' => ['render_mode' => 'image/jpeg', 'width_px' => 600, 'height_px' => 800],
+            'R-002' => ['render_mode' => 'image/png', 'width_px' => 1200, 'height_px' => 800],
+            'R-003' => ['render_mode' => 'image/jpeg', 'width_px' => 800, 'height_px' => 1200],
+            'R-004' => ['render_mode' => 'application/pdf', 'page_count' => 3],
+            'R-005' => ['render_mode' => 'application/pdf', 'page_count' => 2],
+            'R-006' => ['render_mode' => 'image/jpeg', 'width_px' => 900, 'height_px' => 600],
+        ];
+
+        $planner = app(AccountabilityPdfLayoutPlanner::class);
+        $adaptive = $planner->plan($groups, $evidence, 'adaptive');
+        $again = $planner->plan($groups, $evidence, 'adaptive');
+        $full = $planner->plan($groups, $evidence, 'full');
+
+        $this->assertSame(['side-by-side', 'grid', 'stacked', 'stacked'], array_column($adaptive, 'layout_mode'));
+        $this->assertSame(array_column($adaptive, 'layout_mode'), array_column($again, 'layout_mode'));
+        $this->assertSame(['full', 'full', 'full', 'full'], array_column($full, 'layout_mode'));
+    }
+
+    public function test_attachment_collection_keeps_ten_distinct_records_with_identical_hashes_and_maps_both_sections(): void
+    {
+        [$finance] = $this->accountedAdvance();
+        Storage::fake('local');
+        $rows = [[
+            'Bagian', 'Tanggal', 'Jenis', 'Referensi', 'Uraian', 'Orang', 'Akun/Kategori', 'Kegiatan',
+            'Kas Masuk', 'Kas Keluar', 'Realisasi Beban', 'Sisa Pengembalian', 'Kewajiban Pembayaran', 'Jatuh Tempo', 'Hari Terlambat',
+        ]];
+        $content = "%PDF-1.4\nsynthetic-identical-content\n%%EOF";
+        $checksum = hash('sha256', $content);
+        $transactions = [];
+
+        for ($index = 1; $index <= 10; $index++) {
+            $transaction = Transaction::factory()->create([
+                'type' => 'expense',
+                'occurred_at' => now(),
+                'description' => 'Pengeluaran sintetis '.$index,
+                'status' => 'posted',
+                'created_by' => $finance->id,
+            ]);
+            $path = 'transactions/'.$transaction->id.'/evidence.pdf';
+            Storage::disk('local')->put($path, $content);
+            TransactionAttachment::factory()->create([
+                'transaction_id' => $transaction->id,
+                'original_name' => $index <= 2 ? 'bukti-duplikat.pdf' : 'bukti-'.$index.'.pdf',
+                'disk' => 'local',
+                'path' => $path,
+                'mime_type' => 'application/pdf',
+                'size_bytes' => strlen($content),
+                'checksum' => $checksum,
+                'uploaded_by' => $finance->id,
+            ]);
+            $transactions[] = $transaction;
+            $rows[] = ['Arus kas', now(), 'expense', $transaction->number, $transaction->description, '', '', '', '', new SpreadsheetNumber('100.00'), '', '', ''];
+            $rows[] = ['Realisasi beban', now(), 'expense', $transaction->number, $transaction->description, '', '', '', '', '', new SpreadsheetNumber('100.00'), '', ''];
+        }
+
+        $result = app(FinancialReportAttachmentExporter::class)->collect($finance, $rows, [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+
+        $this->assertCount(10, $result['attachments']);
+        $this->assertCount(10, array_unique(array_column($result['attachments'], 'identity')));
+        $this->assertSame([
+            'transactions_with_evidence' => 10,
+            'unique_attachments' => 10,
+            'mapped_attachments' => 10,
+            'unmapped_attachments' => 0,
+        ], $result['reconciliation']);
+
+        foreach ($transactions as $transaction) {
+            $cashRow = collect($result['rows'])->first(fn (array $row): bool => ($row[0] ?? '') === 'Arus kas' && ($row[3] ?? '') === $transaction->number);
+            $expenseRow = collect($result['rows'])->first(fn (array $row): bool => ($row[0] ?? '') === 'Realisasi beban' && ($row[3] ?? '') === $transaction->number);
+            $this->assertNotNull($cashRow);
+            $this->assertNotNull($expenseRow);
+            $this->assertSame($cashRow[15], $expenseRow[15]);
+            $this->assertMatchesRegularExpression('/^L-\d{3}$/', (string) $cashRow[15]);
+            $this->assertSame('', $cashRow[13] ?? '');
+            $this->assertSame('', $cashRow[14] ?? '');
+        }
+
+        $filtered = app(FinancialReportAttachmentExporter::class)->collect($finance, array_slice($rows, 0, 7), [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $this->assertCount(3, $filtered['attachments']);
+        $this->assertSame(3, $filtered['reconciliation']['transactions_with_evidence']);
+    }
+
+    public function test_attachment_identity_includes_model_and_parent_when_primary_ids_hashes_and_paths_match(): void
+    {
+        [$finance, , , , $advance] = $this->accountedAdvance();
+        Storage::fake('local');
+        $content = 'same synthetic evidence bytes';
+        $path = 'shared/evidence.pdf';
+        Storage::disk('local')->put($path, $content);
+        $transaction = Transaction::factory()->create([
+            'type' => 'expense',
+            'occurred_at' => now(),
+            'status' => 'posted',
+            'created_by' => $finance->id,
+        ]);
+        $transactionAttachment = TransactionAttachment::factory()->create([
+            'transaction_id' => $transaction->id,
+            'original_name' => 'bukti.pdf',
+            'disk' => 'local',
+            'path' => $path,
+            'mime_type' => 'application/pdf',
+            'size_bytes' => strlen($content),
+            'checksum' => hash('sha256', $content),
+            'uploaded_by' => $finance->id,
+        ]);
+        $advanceAttachment = AdvanceAttachment::factory()->create([
+            'operational_advance_id' => $advance->id,
+            'original_name' => 'bukti.pdf',
+            'disk' => 'local',
+            'path' => $path,
+            'mime_type' => 'application/pdf',
+            'size_bytes' => strlen($content),
+            'checksum' => hash('sha256', $content),
+            'uploaded_by' => $finance->id,
+        ]);
+        $rows = [
+            ['Bagian', 'Tanggal', 'Jenis', 'Referensi', 'Uraian', 'Orang', 'Akun/Kategori', 'Kegiatan', 'Kas Masuk', 'Kas Keluar', 'Realisasi Beban', 'Sisa Pengembalian', 'Kewajiban Pembayaran', 'Jatuh Tempo', 'Hari Terlambat'],
+            ['Arus kas', now(), 'expense', $transaction->number, 'Pengeluaran sintetis', '', '', '', '', new SpreadsheetNumber('100.00'), '', '', ''],
+            ['Kewajiban bon', now(), 'approved', $advance->number, 'Bon sintetis', '', '', '', '', '', new SpreadsheetNumber('0'), new SpreadsheetNumber('0'), new SpreadsheetNumber('100'), '', ''],
+        ];
+
+        $result = app(FinancialReportAttachmentExporter::class)->collect($finance, $rows, [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+
+        $this->assertSame(1, $transactionAttachment->id);
+        $this->assertSame(1, $advanceAttachment->id);
+        $this->assertCount(2, $result['attachments']);
+        $this->assertCount(2, array_unique(array_column($result['attachments'], 'identity')));
+        $this->assertSame(2, $result['reconciliation']['mapped_attachments']);
+        $this->assertSame(0, $result['reconciliation']['unmapped_attachments']);
+    }
+
+    public function test_bon_settlement_items_and_reimbursement_items_keep_all_owned_evidence_records(): void
+    {
+        [$finance, $recipient, , $category, $advance] = $this->accountedAdvance();
+        Storage::fake('local');
+        $settlement = AdvanceSettlement::query()->where('operational_advance_id', $advance->id)->firstOrFail();
+        $settlementItems = AdvanceSettlementItem::query()->where('advance_settlement_id', $settlement->id)->get();
+        $baseItem = $settlementItems->firstOrFail();
+        foreach (range(1, 2) as $index) {
+            $settlementItems->push(AdvanceSettlementItem::factory()->create([
+                'advance_settlement_id' => $settlement->id,
+                'occurred_at' => $baseItem->occurred_at,
+                'description' => $baseItem->description,
+                'category_id' => $baseItem->category_id,
+                'amount' => (string) $baseItem->amount,
+                'review_status' => 'accepted',
+                'submitted_by' => $recipient->id,
+                'reviewed_by' => $finance->id,
+                'reviewed_at' => now(),
+            ]));
+        }
+        foreach ($settlementItems as $index => $item) {
+            $contents = 'settlement evidence owned by '.$item->id;
+            $path = 'settlements/'.$item->id.'.pdf';
+            Storage::disk('local')->put($path, $contents);
+            AdvanceSettlementAttachment::factory()->create([
+                'advance_settlement_item_id' => $item->id,
+                'original_name' => 'nota.pdf',
+                'disk' => 'local',
+                'path' => $path,
+                'mime_type' => 'application/pdf',
+                'size_bytes' => strlen($contents),
+                'checksum' => hash('sha256', $contents),
+                'uploaded_by' => $finance->id,
+            ]);
+        }
+
+        $claim = ReimbursementClaim::create([
+            'claimant_user_id' => $recipient->id,
+            'status' => ReimbursementClaimStatus::Approved->value,
+        ]);
+        $submission = ReimbursementClaimSubmission::create([
+            'reimbursement_claim_id' => $claim->id,
+            'revision_number' => 1,
+            'status' => ReimbursementClaimStatus::Approved->value,
+            'submission_key' => (string) Str::uuid7(),
+            'submitted_by' => $recipient->id,
+            'submitted_at' => now(),
+            'reviewed_by' => $finance->id,
+            'reviewed_at' => now(),
+        ]);
+        $reimbursementItem = ReimbursementClaimItem::create([
+            'reimbursement_claim_submission_id' => $submission->id,
+            'occurred_at' => now(),
+            'description' => 'Reimburse mandiri dengan dua bukti',
+            'category_id' => $category->id,
+            'amount' => '45.00',
+        ]);
+        $reimbursementItems = collect([$reimbursementItem, ReimbursementClaimItem::create([
+            'reimbursement_claim_submission_id' => $submission->id,
+            'occurred_at' => $reimbursementItem->occurred_at,
+            'description' => $reimbursementItem->description,
+            'category_id' => $reimbursementItem->category_id,
+            'amount' => (string) $reimbursementItem->amount,
+        ])]);
+        foreach ($reimbursementItems as $itemIndex => $item) {
+            $attachmentCount = $itemIndex === 0 ? 2 : 1;
+            foreach (range(1, $attachmentCount) as $index) {
+                $contents = 'reimbursement evidence owned by '.$item->id.' attachment '.$index;
+                $path = 'reimbursements/'.$item->id.'/'.$index.'.pdf';
+                Storage::disk('local')->put($path, $contents);
+                ReimbursementClaimAttachment::create([
+                    'reimbursement_claim_item_id' => $item->id,
+                    'original_name' => 'nota.pdf',
+                    'disk' => 'local',
+                    'path' => $path,
+                    'mime_type' => 'application/pdf',
+                    'size_bytes' => strlen($contents),
+                    'checksum' => hash('sha256', $contents),
+                    'uploaded_by' => $recipient->id,
+                ]);
+            }
+        }
+
+        $filters = ['date_from' => now()->toDateString(), 'date_to' => now()->toDateString()];
+        $rows = app(FinancialReportService::class)->exportRows($finance, $filters);
+        $result = app(FinancialReportAttachmentExporter::class)->collect($finance, $rows, $filters);
+
+        $this->assertCount(6, $result['attachments']);
+        $this->assertSame(2, $result['reconciliation']['transactions_with_evidence']);
+        $this->assertSame(6, $result['reconciliation']['mapped_attachments']);
+        $this->assertSame(0, $result['reconciliation']['unmapped_attachments']);
+        $this->assertSame(
+            $rows[2],
+            array_slice($result['rows'][2], 0, count($rows[2])),
+            'Adding attachment references must not change any financial values or existing columns.'
+        );
+
+        $dataset = app(AccountabilityReportDataset::class)->build($finance, $filters);
+        $bonGroup = collect($dataset['groups'])->firstWhere('kind', 'advance');
+        $reimbursementGroup = collect($dataset['groups'])->firstWhere('kind', 'reimbursement');
+        $this->assertNotNull($bonGroup);
+        $this->assertNotNull($reimbursementGroup);
+        $this->assertSame(3, collect($bonGroup['items'])->where('source_type', 'advance_settlement')->count());
+        foreach (collect($bonGroup['items'])->where('source_type', 'advance_settlement') as $item) {
+            $this->assertCount(1, $item['evidence']);
+            $this->assertSame($item['source_item_id'], $item['evidence'][0]['owner_id']);
+        }
+        $this->assertSame(2, collect($reimbursementGroup['items'])->where('source_type', 'reimbursement')->count());
+        foreach (collect($reimbursementGroup['items'])->where('source_type', 'reimbursement') as $item) {
+            $this->assertNotEmpty($item['evidence']);
+            $this->assertSame($item['source_item_id'], $item['evidence'][0]['owner_id']);
+        }
+    }
+
+    public function test_accountability_totals_reconcile_independently_of_attachment_count(): void
+    {
+        $finance = $this->userWithRole('keuangan_sarpras');
+        $recipient = $this->userWithRole('petugas_sarpras');
+        $account = CashAccount::factory()->create();
+        $category = Category::factory()->create();
+        Storage::fake('local');
+
+        foreach ([0, 1, 2] as $index => $attachmentCount) {
+            $transaction = Transaction::factory()->create([
+                'type' => 'expense',
+                'occurred_at' => now(),
+                'description' => 'Biaya audit '.$index,
+                'responsible_user_id' => $recipient->id,
+                'source_cash_account_id' => $account->id,
+                'total_amount' => '519500.00',
+                'status' => 'posted',
+                'created_by' => $recipient->id,
+            ]);
+            TransactionItem::factory()->create([
+                'transaction_id' => $transaction->id,
+                'category_id' => $category->id,
+                'description' => 'Rincian '.$index,
+                'subtotal' => '519500.00',
+                'unit_price' => '519500.00',
+                'quantity' => '1.0000',
+            ]);
+
+            for ($attachmentIndex = 1; $attachmentIndex <= $attachmentCount; $attachmentIndex++) {
+                $path = 'accountability/'.$transaction->id.'/'.$attachmentIndex.'.pdf';
+                $contents = 'receipt '.$transaction->id.' '.$attachmentIndex;
+                Storage::disk('local')->put($path, $contents);
+                TransactionAttachment::factory()->create([
+                    'transaction_id' => $transaction->id,
+                    'original_name' => 'nota.pdf',
+                    'path' => $path,
+                    'size_bytes' => strlen($contents),
+                    'checksum' => hash('sha256', $contents),
+                    'uploaded_by' => $finance->id,
+                ]);
+            }
+        }
+
+        $dataset = app(AccountabilityReportDataset::class)->build($finance, [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+
+        $this->assertSame('1558500.00', $dataset['summary']['realized_total']);
+        $this->assertSame('1558500.00', $dataset['summary']['group_realized_total']);
+        $this->assertTrue($dataset['summary']['financial_reconciliation_consistent']);
+        $this->assertSame(3, $dataset['summary']['document_count']);
+        $this->assertSame(['519500.00', '519500.00', '519500.00'], array_column($dataset['groups'], 'total'));
+        $this->assertSame([0, 1, 2], collect($dataset['groups'])->map(fn (array $group): int => count($group['evidence']))->sort()->values()->all());
+
+        $mismatchedSummary = [...$dataset['summary'], 'realized_total' => '2597500.00'];
+        $guard = app(MergedFinancialReportPdfExporter::class)->accountabilityPdf(
+            $dataset['rows'], $dataset['groups'], $dataset['attachments'], $mismatchedSummary, 'adaptive'
+        );
+        $this->assertNull($guard['pdf']);
+        $this->assertSame('financial_reconciliation', $guard['reason']);
+    }
+
+    public function test_accountability_reports_missing_required_settlement_evidence(): void
+    {
+        [$finance] = $this->accountedAdvance();
+        Storage::fake('local');
+        $dataset = app(AccountabilityReportDataset::class)->build($finance, [
+            'date_from' => now()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]);
+        $group = collect($dataset['groups'])->firstWhere('kind', 'advance');
+        $settlementItem = collect($group['items'])->firstWhere('source_type', 'advance_settlement');
+
+        $this->assertSame(1, $dataset['summary']['required_evidence_item_count']);
+        $this->assertSame(1, $dataset['summary']['incomplete_evidence_item_count']);
+        $this->assertTrue($settlementItem['evidence_required']);
+        $this->assertFalse($settlementItem['evidence_complete']);
+        $this->assertSame([], $settlementItem['evidence']);
+
+        $result = app(MergedFinancialReportPdfExporter::class)->accountabilityPdf(
+            $dataset['rows'], $dataset['groups'], $dataset['attachments'], $dataset['summary'], 'adaptive'
+        );
+        $this->assertNotNull($result['pdf']);
+        $this->assertPdfTextContains((string) $result['pdf'], 'BUKTI WAJIB BELUM TERSEDIA');
+    }
+
+    public function test_merged_pdf_embeds_ten_unique_markers_and_links_each_report_row_to_its_evidence_page(): void
+    {
+        require_once app_path('Support/fpdf_compat.php');
+        Storage::fake('local');
+        $attachments = [];
+        $header = [
+            'Bagian', 'Tanggal', 'Jenis', 'Referensi', 'Uraian', 'Orang', 'Akun/Kategori', 'Kegiatan',
+            'Kas Masuk', 'Kas Keluar', 'Realisasi Beban', 'Sisa Pengembalian', 'Kewajiban Pembayaran', 'Jatuh Tempo', 'Hari Terlambat', 'Referensi lampiran',
+        ];
+        $rows = [
+            $header,
+            ['Ringkasan', '', '', '', 'Kas masuk', '', '', '', new SpreadsheetNumber('10000.00')],
+            ['Ringkasan', '', '', '', 'Kas keluar', '', '', '', '', new SpreadsheetNumber('1000.00')],
+            ['Ringkasan', '', '', '', 'Realisasi beban', '', '', '', '', '', new SpreadsheetNumber('1000.00')],
+            ['Ringkasan', '', '', '', 'Periode', '1-10 Desember 2026'],
+        ];
+
+        for ($index = 1; $index <= 10; $index++) {
+            $number = 'EXP/202612/'.str_pad((string) $index, 4, '0', STR_PAD_LEFT);
+            $reference = 'L-'.str_pad((string) $index, 3, '0', STR_PAD_LEFT);
+            $marker = 'EVIDENCE-MARKER-'.str_pad((string) $index, 2, '0', STR_PAD_LEFT);
+            $source = new \FPDF;
+            $source->SetCompression(false);
+            $source->AddPage();
+            $source->SetFont('Arial', '', 12);
+            $source->Cell(120, 10, $marker);
+            $contents = $source->Output('S');
+            $path = 'report-evidence/'.$index.'.pdf';
+            Storage::disk('local')->put($path, $contents);
+            $attachments[] = [
+                'reference' => $reference,
+                'original_name' => 'bukti-pengeluaran-'.$index.'.pdf',
+                'mime_type' => 'application/pdf',
+                'disk' => 'local',
+                'path' => $path,
+                'size_bytes' => strlen($contents),
+                'checksum' => hash('sha256', $contents),
+                'available' => true,
+                'transaction_number' => $number,
+                'date' => now(),
+                'description' => 'Transaksi marker '.$index,
+                'amount' => '100.00',
+                'cash_account' => 'Kas UAT',
+            ];
+            $rows[] = ['Arus kas', now(), 'expense', $number, 'Transaksi marker '.$index, '', 'Kas UAT', '', '', new SpreadsheetNumber('100.00'), '', '', '', '', '', $reference];
+            $rows[] = ['Realisasi beban', now(), 'expense', $number, 'Transaksi marker '.$index, '', '', '', '', '', new SpreadsheetNumber('100.00'), '', '', '', '', $reference];
+        }
+
+        $reconciliation = [];
+        $merged = app(MergedFinancialReportPdfExporter::class)->merge($rows, $attachments, $reconciliation);
+
+        $this->assertIsString($merged);
+        $this->assertSame([
+            'expected_attachments' => 10,
+            'embedded_attachments' => 10,
+            'failed_attachments' => 0,
+            'unmapped_attachments' => 0,
+        ], $reconciliation);
+        $this->assertSame(15, (int) (preg_match('/\/Count (\d+)/', $merged, $pageCount) ? $pageCount[1] : 0));
+        $this->assertGreaterThanOrEqual(45, substr_count($merged, '/Subtype /Link'));
+        foreach (range(1, 10) as $index) {
+            $marker = 'EVIDENCE-MARKER-'.str_pad((string) $index, 2, '0', STR_PAD_LEFT);
+            $this->assertStringContainsString($marker, $merged);
+        }
+        $this->assertPdfTextContains($merged, 'B-001 h. 6');
+        $this->assertPdfTextContains($merged, 'B-010 h. 15');
+        $this->assertPdfTextContains($merged, 'bukti-pengeluaran-10.pdf');
     }
 
     public function test_attachment_export_keeps_private_bon_files_within_the_requesters_scope(): void

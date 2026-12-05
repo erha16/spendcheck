@@ -29,8 +29,8 @@
                 <button type="submit" class="min-h-11 shrink-0 rounded-xl bg-brand-primary px-4 text-sm font-semibold text-text-inverse transition-colors hover:bg-brand-hover">Cari</button>
                 @if($hasActiveFilters)<a href="{{ route('transactions.index') }}" class="hidden min-h-11 shrink-0 items-center rounded-xl px-3 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-sunken sm:inline-flex">Reset</a>@endif
             </form>
-            <details data-viewport-popover data-popover-mobile="sheet" data-popover-align="end" @if($activeFilterCount > 0) open @endif>
-                <summary data-popover-trigger aria-label="Buka filter transaksi" aria-haspopup="dialog" aria-controls="transaction-filters-panel" aria-expanded="{{ $activeFilterCount > 0 ? 'true' : 'false' }}" class="relative inline-flex min-h-11 shrink-0 cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-border-control bg-surface px-3.5 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-sunken [&::-webkit-details-marker]:hidden">
+            <details data-viewport-popover data-popover-mobile="sheet" data-popover-align="end">
+                <summary data-popover-trigger aria-label="Buka filter transaksi" aria-haspopup="dialog" aria-controls="transaction-filters-panel" aria-expanded="false" class="relative inline-flex min-h-11 shrink-0 cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-border-control bg-surface px-3.5 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-sunken [&::-webkit-details-marker]:hidden">
                     <x-app-icon name="sliders" class="size-4" />
                     <span>Filter</span>
                     @if($activeFilterCount > 0)<span class="flex size-5 items-center justify-center rounded-full bg-brand-subtle text-xs font-semibold text-brand-primary">{{ $activeFilterCount }}</span>@endif

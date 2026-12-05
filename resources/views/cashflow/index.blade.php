@@ -48,24 +48,27 @@
 
     <div class="flex flex-wrap items-center justify-between gap-3">
         <h1 class="text-3xl font-semibold tracking-tight text-slate-950">Arus kas</h1>
-        <x-period-picker
-            id="cashflow-period"
-            :action="route('cashflow.index')"
-            :date-from="$filters['date_from'] ?? null"
-            :date-to="$filters['date_to'] ?? null"
-            :label="$periodButtonLabel"
-            :month-url="route('cashflow.index', $thisMonthFilters)"
-            :all-url="route('cashflow.index', $allPeriodsFilters)"
-            :all-selected="($filters['period'] ?? null) === 'all'"
-        >
-            @foreach($periodCarryFilters as $filterName => $filterValue)
-                @if(is_array($filterValue))
-                    @foreach($filterValue as $value)<input type="hidden" name="{{ $filterName }}[]" value="{{ $value }}">@endforeach
-                @elseif(filled($filterValue))
-                    <input type="hidden" name="{{ $filterName }}" value="{{ $filterValue }}">
-                @endif
-            @endforeach
-        </x-period-picker>
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ route('opening-balances.index') }}" class="inline-flex min-h-11 items-center rounded-xl border border-border-control bg-surface px-3 text-sm font-semibold text-text-primary hover:bg-slate-50">Saldo awal</a>
+            <x-period-picker
+                id="cashflow-period"
+                :action="route('cashflow.index')"
+                :date-from="$filters['date_from'] ?? null"
+                :date-to="$filters['date_to'] ?? null"
+                :label="$periodButtonLabel"
+                :month-url="route('cashflow.index', $thisMonthFilters)"
+                :all-url="route('cashflow.index', $allPeriodsFilters)"
+                :all-selected="($filters['period'] ?? null) === 'all'"
+            >
+                @foreach($periodCarryFilters as $filterName => $filterValue)
+                    @if(is_array($filterValue))
+                        @foreach($filterValue as $value)<input type="hidden" name="{{ $filterName }}[]" value="{{ $value }}">@endforeach
+                    @elseif(filled($filterValue))
+                        <input type="hidden" name="{{ $filterName }}" value="{{ $filterValue }}">
+                    @endif
+                @endforeach
+            </x-period-picker>
+        </div>
     </div>
 
     <x-balance-card

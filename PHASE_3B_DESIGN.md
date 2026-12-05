@@ -1,6 +1,6 @@
 # SpendCheck Phase 3B — Bon Operasional dan Pertanggungjawaban Dana
 
-Status: **Rancangan revisi untuk persetujuan; belum diimplementasikan.**
+Status implementasi: **Workflow inti Phase 3B tersedia di repository.** Dokumen ini tetap menjadi acuan aturan bon dan integrasi ledger. Keputusan bisnis Phase 3B dicatat pada §15; persetujuan kebijakan tidak dengan sendirinya membuktikan verifikasi implementasi atau UAT telah lulus.
 
 Dokumen ini merevisi rancangan awal berdasarkan keputusan bisnis terbaru dan review teknis. Phase 3B tetap memakai ledger Phase 3A; tidak membuat ledger kas kedua.
 
@@ -252,6 +252,8 @@ Item pending/revision-requested/rejected/superseded tidak dihitung sebagai beban
 - Form settlement mendukung banyak item dan lampiran per item; reviewer memutuskan per item; total dihitung server-side.
 - Laporan bon per orang, kegiatan, periode dan status memuat requested/approved/disbursed, expense accepted setelah adjustment, return, payable, dana outstanding, lama outstanding dan histori.
 - Expense summary menggabungkan expense transaction biasa yang posted dengan accepted settlement items beserta adjustment bon, tepat satu kali.
+- Ekspor laporan PDF dengan opsi bukti mempertahankan filter dan angka laporan yang sama, lalu mencoba menggabungkan bukti JPG, PNG, dan PDF yang didukung. Tambahkan indeks dengan nomor transaksi, nama bukti, halaman akhir, dan tautan internal ke bukti; jika seluruh dokumen tidak dapat digabungkan dalam batas aman, gunakan ZIP laporan dan berkas asli seperti fallback ekspor yang sudah ada. Perubahan ini tidak mengubah BA-01 sampai BA-10 atau perhitungan finansial.
+- Batas penggabungan PDF: maksimum 100 lampiran, total 32 MiB, 100 halaman bukti impor, 16 megapiksel per gambar, dan 250 halaman keluaran termasuk laporan serta indeks. Berkas terenkripsi/rusak, MIME/isi yang tidak cocok, dan input di luar batas memakai fallback ZIP.
 - Cashflow mengelompokkan `advance_payout`, `advance_return`, dan `advance_repay` terpisah dari income, expense dan transfer.
 - Rupiah tanpa desimal di UI; query berindeks/eager-loaded/paginated; file privat tidak pernah disajikan lewat URL publik.
 
@@ -298,20 +300,20 @@ Item pending/revision-requested/rejected/superseded tidak dihitung sebagai beban
 4. **3B.4 — Rekonsiliasi:** return, payable/repayment, rumus saldo/status/overdue dan MySQL concurrency locking.
 5. **3B.5 — UI, laporan dan hardening:** halaman, filter, laporan, akses dokumen, audit, usability dan regression tests.
 
-## 15. Asumsi tersisa untuk ditinjau
+## 15. Keputusan bisnis final
 
-Keputusan otoritas utama, pencairan satu kali penuh, persetujuan overspend oleh Keuangan Sarpras, dan hak Driver mengajukan bon telah dikunci pada revisi ini.
+Pemilik kebutuhan sistem menyetujui keputusan Phase 3B berikut pada 2 Desember 2026 (Asia/Jakarta). Status implementasi teknis dan UAT dicatat terpisah di [register keputusan bisnis](docs/BUSINESS_DECISION_REGISTER.md):
 
-Hal yang masih perlu dikonfirmasi sebelum implementasi:
-1. Due date wajib sudah dipilih sebagai rancangan default; perlu konfirmasi apakah organisasi memiliki standar jumlah hari atau pemohon mengisi tanggal sendiri.
-2. Apakah bon atas mandat boleh dibuat Keuangan Sarpras untuk Petugas/Driver, dan bukti mandat apa yang perlu dicatat. Rancangan mengizinkan dengan audit.
-3. Apakah ada batas nominal bon atau batas overspend. Belum ada angka yang ditetapkan; jangan hardcode limit.
-4. Apakah semua pengeluaran bon wajib memiliki bukti per item, atau ada jenis pengeluaran tertentu yang dapat memakai bukti alternatif. Default aman: bukti wajib untuk item yang diajukan sebagai beban.
-5. Periode laporan masih dinamis dan belum memiliki mekanisme close/lock Phase 3A. Koreksi historis tidak boleh diam-diam mengubah angka periode yang telah disahkan secara internal; prosedur administratifnya perlu disepakati sebelum penggunaan resmi.
+1. Due date default bon adalah 14 hari kalender dan pemohon dapat menyesuaikannya. Overdue tidak memblokir pertanggungjawaban.
+2. Keuangan Sarpras boleh mengajukan bon atas mandat; alasan dan audit trail wajib. Lampiran mandat tambahan tidak diwajibkan.
+3. Tidak ada batas nominal bisnis. Override saldo negatif hanya oleh Keuangan Sarpras dengan alasan wajib dan audit trail; batas validasi teknis tetap berlaku.
+4. Bukti wajib tersedia sebelum item pertanggungjawaban diterima.
+5. Tutup buku ditunda ke pengembangan berikutnya. Laporan MVP tetap dinamis; koreksi lintas periode diperbolehkan melalui reversal/replacement.
+6. Reimburse mandiri mempertahankan workflow existing dan divalidasi melalui UAT.
 
-## 16. Batas perubahan
+## 16. Status dan batas perubahan
 
-Bagian 1–16 menjadi acuan rancangan bon operasional. Tambahan reimburse mandiri pada bagian 17 merupakan alur terpisah yang disetujui dalam permintaan implementasi ini. Asumsi tersisa pada bagian 15 tetap berlaku untuk bon. Jangan mengubah `.env`, menjalankan migrasi destruktif, atau melakukan commit/push tanpa instruksi eksplisit.
+Bagian 1–17 menjadi acuan aturan bon operasional dan reimburse mandiri. Workflow domain, event kas, settlement, rekonsiliasi, akses, halaman, dan laporan terkait sudah ada di repository. Persetujuan kebijakan pada bagian 15 tidak membuktikan implementasi atau UAT telah diverifikasi. Jangan mengubah `.env`, menjalankan migrasi destruktif, atau melakukan commit/push tanpa instruksi eksplisit.
 
 ## 17. Tambahan alur reimburse mandiri
 

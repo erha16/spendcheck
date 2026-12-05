@@ -3,6 +3,8 @@
 **Tanggal audit:** 25 November 2026  
 **Cakupan:** seluruh halaman Blade, route/controller terkait, enam role pada `AccessControlSeeder`, dan batas bisnis Phase 3A/3B. Audit ini tidak mengubah perilaku aplikasi.
 
+**Status dokumen:** snapshot historis pada tanggal di atas; temuan dan rekomendasi di bawah bukan penilaian atas kondisi UI terbaru. Lihat [audit UI/UX terbaru](design-system/UI_UX_AUDIT.md), [progres implementasi](design-system/IMPLEMENTATION_PROGRESS.md), dan panduan [design system](design-system/README.md) untuk pola serta perubahan berikutnya.
+
 ## Ringkasan
 
 SpendCheck sudah memiliki fondasi kontrol yang kuat: permission backend, scope bon milik sendiri, workflow posting, koreksi posted dengan reversal/replacement, serta audit trail. Enam role juga didefinisikan eksplisit. Semua ini harus dipertahankan.

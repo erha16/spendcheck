@@ -30,10 +30,10 @@
                 @if($returnErrors->has('amount'))<span id="advance-return-amount-error" role="alert" class="mt-1 block text-sm text-danger-text">{{ $returnErrors->first('amount') }}</span>@endif
             </label>
             <x-transaction-date-time-picker id="advance-return-date" :value="$returnErrors->any() ? old('occurred_at', now()->format('Y-m-d\\TH:i')) : now()->format('Y-m-d\\TH:i')" label="Tanggal dana diserahkan" :max="now()->format('Y-m-d\\TH:i')" error-bag="advanceReturn" />
-            @unless($isDriver)<label class="block text-sm font-medium sm:col-span-2">Catatan opsional
+            <label class="block text-sm font-medium sm:col-span-2">Catatan opsional
                 <textarea name="notes" rows="2" @if($returnErrors->has('notes')) aria-invalid="true" aria-describedby="advance-return-notes-error" @endif class="mt-1 min-h-20 w-full rounded-xl border {{ $returnErrors->has('notes') ? 'border-danger focus:border-danger focus:ring-danger' : 'border-slate-300' }} bg-white px-3 py-2.5 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-brand-500">{{ $returnErrors->any() ? old('notes') : '' }}</textarea>
                 @if($returnErrors->has('notes'))<span id="advance-return-notes-error" role="alert" class="mt-1 block text-sm text-danger-text">{{ $returnErrors->first('notes') }}</span>@endif
-            </label>@endunless
+            </label>
             @unless($isDriver)<p class="text-xs text-slate-600 sm:col-span-2">Tim Keuangan akan memeriksa pengembalian ini dan memperbarui saldo setelah dikonfirmasi.</p>@endunless
             <button class="min-h-11 w-fit rounded-lg {{ $isDriver ? 'bg-brand-primary' : 'bg-info' }} px-4 py-2 text-sm font-semibold text-white">{{ $isDriver ? 'Kirim pengembalian' : 'Kirim catatan' }}</button>
         </form>

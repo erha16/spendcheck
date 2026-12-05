@@ -103,9 +103,11 @@ class MinimalPdfExporter
             $headers[] = 'Lampiran';
         }
         $summary = [];
-        $records = [];
 
-        foreach (array_slice($rows, 1) as $row) {
+        foreach ($rows as $rowIndex => $row) {
+            if ($rowIndex === 0) {
+                continue;
+            }
             if (($row[0] ?? '') === 'Ringkasan') {
                 $label = (string) ($row[4] ?? '');
                 $value = match ($label) {
@@ -119,8 +121,6 @@ class MinimalPdfExporter
 
                 continue;
             }
-
-            $records[] = $row;
         }
 
         $pages = [];
@@ -150,7 +150,10 @@ class MinimalPdfExporter
         };
 
         $startPage();
-        foreach ($records as $row) {
+        foreach ($rows as $rowIndex => $row) {
+            if ($rowIndex === 0 || ($row[0] ?? '') === 'Ringkasan') {
+                continue;
+            }
             $details = array_filter([
                 filled($row[5] ?? null) ? 'Orang: '.$this->displayValue($row[5]) : null,
                 filled($row[6] ?? null) ? 'Akun/kategori: '.$this->displayValue($row[6]) : null,
@@ -197,6 +200,8 @@ class MinimalPdfExporter
             $y -= 2;
         }
         $pages[] = $page;
+
+        unset($startPage, $page);
 
         return $this->buildPdf($pages, $pageWidth, 595);
     }
@@ -245,36 +250,67 @@ class MinimalPdfExporter
     }
 
     /** @param list<string> $pages */
-    private function buildPdf(array $pages, int $width, int $height): string
+    private function buildPdf(array &$pages, int $width, int $height): string
     {
-        $objectCount = 4 + (count($pages) * 2);
-        $objects = array_fill(1, $objectCount, '');
+        $pageCount = count($pages);
+        $objectCount = 4 + ($pageCount * 2);
         $pageIds = [];
-        foreach ($pages as $index => $stream) {
+        for ($index = 0; $index < $pageCount; $index++) {
+            $pageId = 5 + ($index * 2);
+            $pageIds[] = $pageId.' 0 R';
+        }
+
+        $pdfStream = fopen('php://temp/maxmemory:2097152', 'w+b');
+        if ($pdfStream === false) {
+            throw new \RuntimeException('File sementara PDF tidak dapat dibuat.');
+        }
+
+        $write = static function (string $contents) use ($pdfStream): void {
+            $length = strlen($contents);
+            $written = 0;
+            while ($written < $length) {
+                $bytesWritten = fwrite($pdfStream, substr($contents, $written));
+                if ($bytesWritten === false || $bytesWritten === 0) {
+                    throw new \RuntimeException('File sementara PDF tidak dapat ditulis.');
+                }
+                $written += $bytesWritten;
+            }
+        };
+
+        $write("%PDF-1.4\n%SpendCheck\n");
+        $offsets = [0];
+        $appendObject = static function (int $id, string $object) use ($pdfStream, &$offsets, $write): void {
+            $offsets[$id] = ftell($pdfStream);
+            $write($id." 0 obj\n".$object."\nendobj\n");
+        };
+        $appendObject(1, '<< /Type /Catalog /Pages 2 0 R >>');
+        $appendObject(2, '<< /Type /Pages /Kids ['.implode(' ', $pageIds).'] /Count '.$pageCount.' >>');
+        $appendObject(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+        $appendObject(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+        foreach ($pages as $index => &$stream) {
             $pageId = 5 + ($index * 2);
             $contentId = $pageId + 1;
-            $pageIds[] = $pageId.' 0 R';
-            $objects[$pageId] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '.$width.' '.$height.'] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '.$contentId.' 0 R >>';
-            $objects[$contentId] = '<< /Length '.strlen($stream).">>\nstream\n".$stream.'endstream';
+            $appendObject($pageId, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '.$width.' '.$height.'] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '.$contentId.' 0 R >>');
+            $appendObject($contentId, '<< /Length '.strlen($stream).">>\nstream\n".$stream.'endstream');
+            unset($pages[$index]);
         }
-        $objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
-        $objects[2] = '<< /Type /Pages /Kids ['.implode(' ', $pageIds).'] /Count '.count($pageIds).' >>';
-        $objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
-        $objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
-
-        $pdf = "%PDF-1.4\n%SpendCheck\n";
-        $offsets = [0];
+        unset($stream);
+        $xrefOffset = ftell($pdfStream);
+        $write("xref\n0 ".($objectCount + 1)."\n0000000000 65535 f \n");
         for ($id = 1; $id <= $objectCount; $id++) {
-            $offsets[$id] = strlen($pdf);
-            $pdf .= $id." 0 obj\n".$objects[$id]."\nendobj\n";
-        }
-        $xrefOffset = strlen($pdf);
-        $pdf .= "xref\n0 ".($objectCount + 1)."\n0000000000 65535 f \n";
-        for ($id = 1; $id <= $objectCount; $id++) {
-            $pdf .= sprintf('%010d 00000 n ', $offsets[$id])."\n";
+            $write(sprintf('%010d 00000 n ', $offsets[$id])."\n");
         }
 
-        return $pdf.'trailer << /Size '.($objectCount + 1).' /Root 1 0 R >>'."\nstartxref\n".$xrefOffset."\n%%EOF";
+        $write('trailer << /Size '.($objectCount + 1).' /Root 1 0 R >>');
+        $write("\nstartxref\n".$xrefOffset."\n%%EOF");
+        rewind($pdfStream);
+        $pdf = stream_get_contents($pdfStream);
+        fclose($pdfStream);
+        if ($pdf === false) {
+            throw new \RuntimeException('PDF sementara tidak dapat dibaca.');
+        }
+
+        return $pdf;
     }
 
     /** @param list<mixed> $row */

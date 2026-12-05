@@ -564,7 +564,7 @@ class FinancialReportService
     /** @param array<string, mixed> $filters
      * @return array<string, mixed>
      */
-    public function exportRows(User $user, array $filters): array
+    public function exportRows(User $user, array $filters, bool $includeSourceItemIds = false): array
     {
         $rows = [
             ['Bagian', 'Tanggal', 'Jenis', 'Referensi', 'Uraian', 'Orang', 'Akun/Kategori', 'Kegiatan', 'Kas Masuk', 'Kas Keluar', 'Realisasi Beban', 'Sisa Pengembalian', 'Kewajiban Pembayaran', 'Jatuh Tempo', 'Hari Terlambat'],
@@ -604,11 +604,16 @@ class FinancialReportService
             ->select('expenses.*', 'categories.name as category_name', 'subcategories.name as subcategory_name', 'activities.name as activity_name', 'users.name as person_name')
             ->orderBy('report_date')->get();
         foreach ($expenseRows as $row) {
-            $rows[] = [
+            $reportRow = [
                 'Realisasi beban', CarbonImmutable::parse($row->report_date), $row->source_type, $row->source_number, $row->description,
                 $row->person_name, trim(($row->category_name ?? '').' / '.($row->subcategory_name ?? ''), ' /'), $row->activity_name,
                 '', '', new SpreadsheetNumber((string) $row->amount), '', '',
             ];
+            if ($includeSourceItemIds) {
+                $reportRow = array_pad($reportRow, 16, '');
+                $reportRow[] = (int) $row->source_item_id;
+            }
+            $rows[] = $reportRow;
         }
         foreach ($advances as $advance) {
             $summary = $advanceSummaries[$advance->id];
@@ -686,7 +691,7 @@ class FinancialReportService
                 ->when($filters['activity_id'] ?? null, fn (Builder $query, int $activityId) => $query->where('items.activity_id', $activityId))
                 ->when($applyDimensions ? ($filters['category_id'] ?? null) : null, fn (Builder $query, int $id) => $query->where('items.category_id', $id))
                 ->when($applyDimensions ? ($filters['subcategory_id'] ?? null) : null, fn (Builder $query, int $id) => $query->where('items.subcategory_id', $id))
-                ->selectRaw("transactions.occurred_at as report_date, 'expense' as source_type, transactions.number as source_number, items.description, items.category_id, items.subcategory_id, items.activity_id, transactions.responsible_user_id as person_id, items.subtotal as amount");
+                ->selectRaw("transactions.occurred_at as report_date, 'expense' as source_type, transactions.number as source_number, items.description, items.category_id, items.subcategory_id, items.activity_id, transactions.responsible_user_id as person_id, items.subtotal as amount, items.id as source_item_id");
             $parts[] = $normal;
         }
 
@@ -706,7 +711,7 @@ class FinancialReportService
                 ->when($filters['activity_id'] ?? null, fn (Builder $query, int $activityId) => $query->where('items.activity_id', $activityId))
                 ->when($applyDimensions ? ($filters['category_id'] ?? null) : null, fn (Builder $query, int $id) => $query->where('items.category_id', $id))
                 ->when($applyDimensions ? ($filters['subcategory_id'] ?? null) : null, fn (Builder $query, int $id) => $query->where('items.subcategory_id', $id))
-                ->selectRaw("items.occurred_at as report_date, 'advance_settlement' as source_type, advances.number as source_number, items.description, items.category_id, items.subcategory_id, items.activity_id, advances.responsible_user_id as person_id, items.amount as amount");
+                ->selectRaw("items.occurred_at as report_date, 'advance_settlement' as source_type, advances.number as source_number, items.description, items.category_id, items.subcategory_id, items.activity_id, advances.responsible_user_id as person_id, items.amount as amount, items.id as source_item_id");
             $this->scopeAdvanceVisibility($items, $user, $access);
             $parts[] = $items;
         }
@@ -727,7 +732,7 @@ class FinancialReportService
                 ->when($filters['activity_id'] ?? null, fn (Builder $query, int $activityId) => $query->where('adjustments.activity_id', $activityId))
                 ->when($applyDimensions ? ($filters['category_id'] ?? null) : null, fn (Builder $query, int $id) => $query->where('adjustments.category_id', $id))
                 ->when($applyDimensions ? ($filters['subcategory_id'] ?? null) : null, fn (Builder $query, int $id) => $query->where('adjustments.subcategory_id', $id))
-                ->selectRaw("adjustments.occurred_at as report_date, 'advance_adjustment' as source_type, advances.number as source_number, adjustments.description, adjustments.category_id, adjustments.subcategory_id, adjustments.activity_id, advances.responsible_user_id as person_id, adjustments.amount_delta as amount");
+                ->selectRaw("adjustments.occurred_at as report_date, 'advance_adjustment' as source_type, advances.number as source_number, adjustments.description, adjustments.category_id, adjustments.subcategory_id, adjustments.activity_id, advances.responsible_user_id as person_id, adjustments.amount_delta as amount, items.id as source_item_id");
             $this->scopeAdvanceVisibility($adjustments, $user, $access);
             $parts[] = $adjustments;
         }
@@ -748,7 +753,7 @@ class FinancialReportService
                     $query->selectRaw('1')->from('transactions as payouts')->whereColumn('payouts.reimbursement_claim_id', 'claims.id')
                         ->where('payouts.type', 'reimburse_pay')->where('payouts.status', 'posted')->where('payouts.source_cash_account_id', $accountId);
                 }))
-                ->selectRaw("items.occurred_at as report_date, 'reimbursement' as source_type, claims.number as source_number, items.description, items.category_id, items.subcategory_id, items.activity_id, claims.claimant_user_id as person_id, items.amount as amount");
+                ->selectRaw("items.occurred_at as report_date, 'reimbursement' as source_type, claims.number as source_number, items.description, items.category_id, items.subcategory_id, items.activity_id, claims.claimant_user_id as person_id, items.amount as amount, items.id as source_item_id");
             if (! $access['reimbursements_all']) {
                 $reimbursements->where('claims.claimant_user_id', $user->id);
             }
@@ -756,7 +761,7 @@ class FinancialReportService
         }
 
         if ($parts === []) {
-            return DB::table('transactions')->whereRaw('1 = 0')->selectRaw("NULL as report_date, NULL as source_type, NULL as source_number, NULL as description, NULL as category_id, NULL as subcategory_id, NULL as activity_id, NULL as person_id, '0.00' as amount");
+            return DB::table('transactions')->whereRaw('1 = 0')->selectRaw("NULL as report_date, NULL as source_type, NULL as source_number, NULL as description, NULL as category_id, NULL as subcategory_id, NULL as activity_id, NULL as person_id, '0.00' as amount, NULL as source_item_id");
         }
 
         $union = array_shift($parts);

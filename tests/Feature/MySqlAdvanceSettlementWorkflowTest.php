@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AdvanceSettlement;
 use App\Models\AdvanceSettlementAttachment;
 use App\Models\AdvanceSettlementItem;
+use App\Models\AdvanceSettlementItemAdjustment;
 use App\Models\Category;
 use App\Models\OperationalAdvance;
 use App\Models\Role;
@@ -20,6 +21,142 @@ use Tests\TestCase;
 
 class MySqlAdvanceSettlementWorkflowTest extends TestCase
 {
+    public function test_mysql_concurrent_settlement_acceptance_waits_for_advance_lock_and_posts_no_cash_movement(): void
+    {
+        $this->assertMysqlTestConnection();
+        config(['database.connections.mysql_settlement_acceptance_race' => config('database.connections.mysql')]);
+        DB::purge('mysql_settlement_acceptance_race');
+        DB::setDefaultConnection('mysql');
+        $this->seed(AccessControlSeeder::class);
+
+        $recipient = $this->userWithRole('driver');
+        $finance = $this->userWithRole('keuangan_sarpras');
+        $advance = OperationalAdvance::factory()->create([
+            'requester_user_id' => $recipient->id,
+            'responsible_user_id' => $recipient->id,
+            'created_by' => $recipient->id,
+            'status' => 'disbursed',
+            'approved_amount' => '500.00',
+            'disbursed_amount' => '500.00',
+            'disbursed_at' => now()->subDay(),
+        ]);
+        $category = Category::factory()->create();
+        $settlement = AdvanceSettlement::factory()->for($advance)->create([
+            'batch_number' => 1,
+            'status' => 'in_review',
+            'submitted_by' => $recipient->id,
+            'submitted_at' => now(),
+        ]);
+        $item = AdvanceSettlementItem::factory()->for($settlement, 'settlement')->create([
+            'category_id' => $category->id,
+            'submitted_by' => $recipient->id,
+        ]);
+        AdvanceSettlementAttachment::factory()->for($item, 'item')->create(['uploaded_by' => $recipient->id]);
+
+        $primary = DB::connection('mysql');
+        $race = DB::connection('mysql_settlement_acceptance_race');
+        $primary->beginTransaction();
+        $primary->table('operational_advances')->where('id', $advance->id)->lockForUpdate()->first();
+        $race->statement('SET SESSION innodb_lock_wait_timeout = 1');
+        DB::setDefaultConnection('mysql_settlement_acceptance_race');
+
+        try {
+            try {
+                app(AdvanceSettlementWorkflow::class)->reviewItem($advance, $settlement, $item, $finance, 'accepted', null);
+                $this->fail('Settlement acceptance did not wait for the advance row lock.');
+            } catch (QueryException $exception) {
+                $this->assertSame(1205, $exception->errorInfo[1]);
+            }
+            $this->assertSame('pending', DB::table('advance_settlement_items')->where('id', $item->id)->value('review_status'));
+            $this->assertSame(0, DB::table('cash_movements')->where('transaction_id', $item->id)->count());
+
+            DB::setDefaultConnection('mysql');
+            $primary->commit();
+            $accepted = app(AdvanceSettlementWorkflow::class)->reviewItem($advance->fresh(), $settlement->fresh(), $item->fresh(), $finance, 'accepted', null);
+            $this->assertSame('accepted', $accepted->review_status);
+            $advanceTransactionIds = DB::table('transactions')->where('operational_advance_id', $advance->id)->pluck('id');
+            $this->assertSame(0, DB::table('cash_movements')->whereIn('transaction_id', $advanceTransactionIds)->count());
+        } finally {
+            DB::setDefaultConnection('mysql');
+            if ($primary->transactionLevel() > 0) {
+                $primary->rollBack();
+            }
+            $this->cleanupSettlementFixture($advance, $settlement, $item, $category, [$recipient, $finance]);
+            DB::purge('mysql_settlement_acceptance_race');
+        }
+    }
+
+    public function test_mysql_concurrent_adjustment_review_waits_for_advance_lock_and_reconciles_expense_without_cash(): void
+    {
+        $this->assertMysqlTestConnection();
+        config(['database.connections.mysql_adjustment_race' => config('database.connections.mysql')]);
+        DB::purge('mysql_adjustment_race');
+        DB::setDefaultConnection('mysql');
+        $this->seed(AccessControlSeeder::class);
+
+        $recipient = $this->userWithRole('driver');
+        $finance = $this->userWithRole('keuangan_sarpras');
+        $advance = OperationalAdvance::factory()->create([
+            'requester_user_id' => $recipient->id,
+            'responsible_user_id' => $recipient->id,
+            'created_by' => $recipient->id,
+            'status' => 'disbursed',
+            'approved_amount' => '500.00',
+            'disbursed_amount' => '500.00',
+            'disbursed_at' => now()->subDay(),
+        ]);
+        $category = Category::factory()->create();
+        $settlement = AdvanceSettlement::factory()->for($advance)->create(['batch_number' => 1, 'status' => 'completed']);
+        $item = AdvanceSettlementItem::factory()->for($settlement, 'settlement')->create([
+            'category_id' => $category->id,
+            'review_status' => 'accepted',
+            'submitted_by' => $recipient->id,
+            'reviewed_by' => $finance->id,
+            'reviewed_at' => now(),
+        ]);
+        $groupId = (string) Str::uuid7();
+        $adjustment = AdvanceSettlementItemAdjustment::factory()->create([
+            'adjustment_group_id' => $groupId,
+            'advance_settlement_item_id' => $item->id,
+            'amount_delta' => '-10.00',
+            'created_by' => $recipient->id,
+        ]);
+
+        $primary = DB::connection('mysql');
+        $race = DB::connection('mysql_adjustment_race');
+        $primary->beginTransaction();
+        $primary->table('operational_advances')->where('id', $advance->id)->lockForUpdate()->first();
+        $race->statement('SET SESSION innodb_lock_wait_timeout = 1');
+        DB::setDefaultConnection('mysql_adjustment_race');
+
+        try {
+            try {
+                app(AdvanceSettlementWorkflow::class)->reviewAdjustmentGroup($advance, $item, $groupId, $finance, 'approved', 'Nilai dikoreksi sesuai bukti.');
+                $this->fail('Adjustment review did not wait for the advance row lock.');
+            } catch (QueryException $exception) {
+                $this->assertSame(1205, $exception->errorInfo[1]);
+            }
+            $this->assertSame('pending', DB::table('advance_settlement_item_adjustments')->where('id', $adjustment->id)->value('status'));
+
+            DB::setDefaultConnection('mysql');
+            $primary->commit();
+            app(AdvanceSettlementWorkflow::class)->reviewAdjustmentGroup($advance->fresh(), $item->fresh(), $groupId, $finance, 'approved', 'Nilai dikoreksi sesuai bukti.');
+            $this->assertSame('approved', $adjustment->fresh()->status);
+            $this->assertSame('90.00', app(AdvanceSettlementWorkflow::class)->summary($advance->fresh())['accepted_expense']);
+            $advanceTransactionIds = DB::table('transactions')->where('operational_advance_id', $advance->id)->pluck('id');
+            $this->assertSame(0, DB::table('cash_movements')->whereIn('transaction_id', $advanceTransactionIds)->count());
+        } finally {
+            DB::setDefaultConnection('mysql');
+            if ($primary->transactionLevel() > 0) {
+                $primary->rollBack();
+            }
+            DB::table('audit_logs')->where('subject_type', $advance->getMorphClass())->where('subject_id', $advance->id)->delete();
+            DB::table('advance_settlement_item_adjustments')->where('advance_settlement_item_id', $item->id)->delete();
+            $this->cleanupSettlementFixture($advance, $settlement, $item, $category, [$recipient, $finance]);
+            DB::purge('mysql_adjustment_race');
+        }
+    }
+
     public function test_mysql_advance_lock_serializes_batch_submission_and_idempotent_retry(): void
     {
         if (DB::connection()->getDriverName() !== 'mysql') {
@@ -119,5 +256,32 @@ class MySqlAdvanceSettlementWorkflowTest extends TestCase
         $user->roles()->attach(Role::query()->where('name', $roleName)->firstOrFail());
 
         return $user;
+    }
+
+    private function assertMysqlTestConnection(): void
+    {
+        if (DB::connection()->getDriverName() !== 'mysql' || ! str_ends_with(DB::connection()->getDatabaseName(), '_testing')) {
+            $this->markTestSkipped('Concurrency test memerlukan MySQL lokal pada database khusus bersuffix _testing.');
+        }
+    }
+
+    /** @param list<User> $users */
+    private function cleanupSettlementFixture(OperationalAdvance $advance, AdvanceSettlement $settlement, AdvanceSettlementItem $item, Category $category, array $users): void
+    {
+        DB::table('audit_logs')->where('subject_type', $item->getMorphClass())->where('subject_id', $item->id)->delete();
+        DB::table('audit_logs')->where('subject_type', $settlement->getMorphClass())->where('subject_id', $settlement->id)->delete();
+        DB::table('audit_logs')->where('subject_type', $advance->getMorphClass())->where('subject_id', $advance->id)->delete();
+        DB::table('advance_settlement_item_adjustments')->where('advance_settlement_item_id', $item->id)->delete();
+        DB::table('advance_settlement_attachments')->where('advance_settlement_item_id', $item->id)->delete();
+        DB::table('advance_settlement_items')->where('id', $item->id)->delete();
+        DB::table('advance_settlements')->where('id', $settlement->id)->delete();
+        DB::table('operational_advances')->where('id', $advance->id)->delete();
+        DB::table('advance_number_sequences')->where('period', $advance->created_at->format('Ym'))->delete();
+        DB::table('categories')->where('id', $category->id)->delete();
+        DB::table('cash_accounts')->where('id', $advance->planned_cash_account_id)->delete();
+        foreach ($users as $user) {
+            $user->roles()->detach();
+            $user->delete();
+        }
     }
 }

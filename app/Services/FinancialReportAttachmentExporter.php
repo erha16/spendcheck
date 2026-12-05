@@ -25,7 +25,9 @@ class FinancialReportAttachmentExporter
         $transactionNumbers = [];
         $advanceNumbers = [];
         $settlementKeys = [];
+        $settlementItemIds = [];
         $reimbursementNumbers = [];
+        $reimbursementItemIds = [];
 
         foreach (array_slice($rows, 1) as $row) {
             $reference = trim((string) ($row[3] ?? ''));
@@ -40,21 +42,38 @@ class FinancialReportAttachmentExporter
                 $advanceNumbers[$reference] = true;
             }
             if (($row[0] ?? '') === 'Realisasi beban' && in_array($row[2] ?? '', ['advance_settlement', 'advance_adjustment'], true)) {
-                $settlementKeys[$this->settlementKey($reference, $row[1] ?? '', (string) ($row[4] ?? ''), $this->amountValue($row[10] ?? ''))] = true;
+                if (is_numeric($row[16] ?? null)) {
+                    $settlementItemIds[(int) $row[16]] = true;
+                } else {
+                    $settlementKeys[$this->settlementKey($reference, $row[1] ?? '', (string) ($row[4] ?? ''), $this->amountValue($row[10] ?? ''))] = true;
+                }
             }
             if (($row[0] ?? '') === 'Realisasi beban' && ($row[2] ?? '') === 'reimbursement') {
                 $reimbursementNumbers[$reference] = true;
+                if (is_numeric($row[16] ?? null)) {
+                    $reimbursementItemIds[(int) $row[16]] = true;
+                }
             }
         }
 
         $transactionAttachments = collect();
         if ($user->can('transactions.view') && $transactionNumbers !== []) {
+            $transactionRelations = [
+                'responsibleUser:id,name', 'sourceCashAccount:id,name', 'destinationCashAccount:id,name',
+                'attachments' => fn ($query) => $query->orderBy('id'),
+            ];
+            if ($user->can('operational_advances.report') || $user->can('operational_advances.view') || $user->can('operational_advances.view_own')) {
+                $transactionRelations['operationalAdvance'] = fn ($query) => $query->select(['id', 'number']);
+            }
+            if ($user->can('reimbursements.report') || $user->can('reimbursements.view') || $user->can('reimbursements.view_own')) {
+                $transactionRelations['reimbursementClaim'] = fn ($query) => $query->select(['id', 'number']);
+            }
             foreach (array_chunk(array_keys($transactionNumbers), 300) as $numberChunk) {
                 $transactions = Transaction::query()
                     ->whereIn('number', $numberChunk)
                     ->when($user->hasRole('petugas_sarpras'), fn ($query) => $query->where('created_by', $user->id))
-                    ->with(['responsibleUser:id,name', 'attachments' => fn ($query) => $query->orderBy('id')])
-                    ->get(['id', 'number', 'occurred_at', 'description', 'total_amount', 'responsible_user_id']);
+                    ->with($transactionRelations)
+                    ->get(['id', 'number', 'type', 'occurred_at', 'description', 'total_amount', 'responsible_user_id', 'source_cash_account_id', 'destination_cash_account_id', 'operational_advance_id', 'reimbursement_claim_id']);
 
                 foreach ($transactions as $transaction) {
                     foreach ($transaction->attachments as $attachment) {
@@ -64,6 +83,10 @@ class FinancialReportAttachmentExporter
                             'description' => $transaction->description,
                             'amount' => (string) $transaction->total_amount,
                             'responsible' => $transaction->responsibleUser?->name,
+                            'cash_account' => implode(' / ', array_filter([$transaction->sourceCashAccount?->name, $transaction->destinationCashAccount?->name])),
+                            'transaction_type' => $transaction->type,
+                            'advance_number' => $transaction->relationLoaded('operationalAdvance') ? $transaction->operationalAdvance?->number : null,
+                            'reimbursement_number' => $transaction->relationLoaded('reimbursementClaim') ? $transaction->reimbursementClaim?->number : null,
                             'row_key' => 'transaction:'.$transaction->number,
                         ]));
                     }
@@ -103,6 +126,7 @@ class FinancialReportAttachmentExporter
                 foreach (array_chunk($numbers, 300) as $numberChunk) {
                     AdvanceSettlementItem::query()
                         ->where('review_status', 'accepted')
+                        ->when($settlementItemIds !== [], fn ($query) => $query->whereIn('id', array_keys($settlementItemIds)))
                         ->whereBetween('occurred_at', [$filters['date_from'].' 00:00:00', $filters['date_to'].' 23:59:59'])
                         ->whereHas('settlement.operationalAdvance', function ($query) use ($numberChunk, $user, $canViewAdvances): void {
                             $query->whereIn('number', $numberChunk)
@@ -110,9 +134,12 @@ class FinancialReportAttachmentExporter
                         })
                         ->with(['attachments', 'settlement.operationalAdvance.responsibleUser:id,name'])
                         ->orderBy('id')->lazyById(100)
-                        ->each(function (AdvanceSettlementItem $item) use ($settlementKeys, $settlementAttachments): void {
+                        ->each(function (AdvanceSettlementItem $item) use ($settlementKeys, $settlementItemIds, $settlementAttachments): void {
                             $advance = $item->settlement?->operationalAdvance;
-                            if (! $advance || ! isset($settlementKeys[$this->settlementKey($advance->number, $item->occurred_at, $item->description, (string) $item->amount)])) {
+                            $key = $settlementItemIds !== []
+                                ? 'settlement-item:'.$item->id
+                                : 'settlement:'.$this->settlementKey($advance?->number ?? '', $item->occurred_at, $item->description, (string) $item->amount);
+                            if (! $advance || ($settlementKeys !== [] && ! isset($settlementKeys[$this->settlementKey($advance->number, $item->occurred_at, $item->description, (string) $item->amount)]))) {
                                 return;
                             }
                             foreach ($item->attachments as $attachment) {
@@ -122,7 +149,7 @@ class FinancialReportAttachmentExporter
                                     'description' => $item->description,
                                     'amount' => (string) $item->amount,
                                     'responsible' => $advance->responsibleUser?->name,
-                                    'row_key' => 'settlement:'.$this->settlementKey($advance->number, $item->occurred_at, $item->description, (string) $item->amount),
+                                    'row_key' => $key,
                                 ]));
                             }
                         });
@@ -135,6 +162,7 @@ class FinancialReportAttachmentExporter
         if (($canViewReimbursements || $canViewOwnReimbursements) && $reimbursementNumbers !== []) {
             foreach (array_chunk(array_keys($reimbursementNumbers), 300) as $numberChunk) {
                 $query = ReimbursementClaimItem::query()
+                    ->when($reimbursementItemIds !== [], fn ($query) => $query->whereIn('id', array_keys($reimbursementItemIds)))
                     ->whereBetween('occurred_at', [$filters['date_from'].' 00:00:00', $filters['date_to'].' 23:59:59'])
                     ->whereHas('submission', fn ($submissions) => $submissions->where('status', 'approved'))
                     ->whereHas('submission.claim', fn ($claims) => $claims->whereIn('number', $numberChunk)
@@ -153,7 +181,9 @@ class FinancialReportAttachmentExporter
                             'description' => $item->description,
                             'amount' => (string) $item->amount,
                             'responsible' => $claim->claimant?->name,
-                            'row_key' => 'reimbursement:'.$this->settlementKey($claim->number, $item->occurred_at, $item->description, (string) $item->amount),
+                            'row_key' => $reimbursementItemIds !== []
+                                ? 'reimbursement-item:'.$item->id
+                                : 'reimbursement:'.$this->settlementKey($claim->number, $item->occurred_at, $item->description, (string) $item->amount),
                         ]));
                     }
                 }
@@ -162,11 +192,13 @@ class FinancialReportAttachmentExporter
 
         $byRowKey = $transactionAttachments->concat($advanceAttachments)->concat($settlementAttachments)->concat($reimbursementAttachments)->groupBy('row_key');
         $unique = [];
-        $references = [];
+        $mappedIdentities = [];
+        $transactionNumbersWithEvidence = [];
         $warnings = [];
         foreach ($rows as $index => &$row) {
             if ($index === 0) {
-                $row[] = 'Referensi lampiran';
+                $row = array_pad($row, 15, '');
+                $row[15] = 'Referensi lampiran';
 
                 continue;
             }
@@ -175,14 +207,18 @@ class FinancialReportAttachmentExporter
                 'Realisasi beban' => ($row[2] ?? '') === 'expense'
                     ? 'transaction:'.trim((string) ($row[3] ?? ''))
                     : (($row[2] ?? '') === 'reimbursement'
-                        ? 'reimbursement:'.$this->settlementKey(trim((string) ($row[3] ?? '')), $row[1] ?? '', (string) ($row[4] ?? ''), $this->amountValue($row[10] ?? ''))
-                        : 'settlement:'.$this->settlementKey((string) ($row[3] ?? ''), $row[1] ?? '', (string) ($row[4] ?? ''), $this->amountValue($row[10] ?? ''))),
+                        ? (is_numeric($row[16] ?? null)
+                            ? 'reimbursement-item:'.(int) $row[16]
+                            : 'reimbursement:'.$this->settlementKey(trim((string) ($row[3] ?? '')), $row[1] ?? '', (string) ($row[4] ?? ''), $this->amountValue($row[10] ?? '')))
+                        : (is_numeric($row[16] ?? null)
+                            ? 'settlement-item:'.(int) $row[16]
+                            : 'settlement:'.$this->settlementKey((string) ($row[3] ?? ''), $row[1] ?? '', (string) ($row[4] ?? ''), $this->amountValue($row[10] ?? '')))),
                 'Kewajiban bon' => 'advance:'.trim((string) ($row[3] ?? '')),
                 default => '',
             };
             $rowRefs = [];
             foreach ($byRowKey->get($key, collect()) as $attachment) {
-                $identity = $attachment['checksum'] ?: $attachment['disk'].':'.$attachment['path'];
+                $identity = $attachment['identity'];
                 if (! isset($unique[$identity])) {
                     $reference = 'L-'.str_pad((string) (count($unique) + 1), 3, '0', STR_PAD_LEFT);
                     $attachment['reference'] = $reference;
@@ -196,18 +232,43 @@ class FinancialReportAttachmentExporter
                     }
                 }
                 $rowRefs[] = $unique[$identity]['reference'];
+                $mappedIdentities[$identity] = true;
+                $transactionNumbersWithEvidence[$unique[$identity]['transaction_number']] = true;
             }
-            $row[] = implode(', ', array_values(array_unique($rowRefs)));
+            $row = array_pad($row, 15, '');
+            $row[15] = implode(', ', array_values(array_unique($rowRefs)));
         }
         unset($row);
 
-        return ['rows' => $rows, 'attachments' => array_values($unique), 'warnings' => array_values(array_unique($warnings))];
+        $unmappedAttachmentCount = count($unique) - count($mappedIdentities);
+
+        return [
+            'rows' => $rows,
+            'attachments' => array_values($unique),
+            'warnings' => array_values(array_unique($warnings)),
+            'reconciliation' => [
+                'transactions_with_evidence' => count($transactionNumbersWithEvidence),
+                'unique_attachments' => count($unique),
+                'mapped_attachments' => count($mappedIdentities),
+                'unmapped_attachments' => $unmappedAttachmentCount,
+            ],
+        ];
     }
 
     private function entry(TransactionAttachment|AdvanceAttachment|AdvanceSettlementAttachment|ReimbursementClaimAttachment $attachment, array $context): array
     {
+        [$ownerType, $ownerId] = match (true) {
+            $attachment instanceof TransactionAttachment => ['transaction', $attachment->transaction_id],
+            $attachment instanceof AdvanceAttachment => ['operational_advance', $attachment->operational_advance_id],
+            $attachment instanceof AdvanceSettlementAttachment => ['advance_settlement_item', $attachment->advance_settlement_item_id],
+            $attachment instanceof ReimbursementClaimAttachment => ['reimbursement_claim_item', $attachment->reimbursement_claim_item_id],
+        };
+
         return [
             ...$context,
+            'identity' => implode(':', [$attachment::class, (string) $attachment->getKey(), $ownerType, (string) $ownerId]),
+            'owner_type' => $ownerType,
+            'owner_id' => (int) $ownerId,
             'original_name' => $attachment->original_name,
             'disk' => $attachment->disk,
             'path' => $attachment->path,

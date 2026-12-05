@@ -432,7 +432,7 @@ class TransactionWorkflowTest extends TestCase
 
         $this->get(route('transactions.index', ['type' => 'expense']))
             ->assertOk()
-            ->assertSee('aria-expanded="true"', false)
+            ->assertSee('aria-expanded="false"', false)
             ->assertSee('>1</span>', false);
         $this->get(route('transactions.create', ['type' => 'expense']))
             ->assertOk()

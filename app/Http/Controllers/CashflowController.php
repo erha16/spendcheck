@@ -70,7 +70,6 @@ class CashflowController extends Controller
 
         if ($request->expectsJson()) {
             return response()->json($cashAccounts->map(fn (CashAccount $account): array => [
-                'id' => $account->id,
                 'name' => $account->name,
                 'balance' => $account->ledger_balance,
             ]));

@@ -22,6 +22,20 @@ class OperationalAdvanceAccessTest extends TestCase
         $this->seed(AccessControlSeeder::class);
     }
 
+    public function test_advance_create_form_defaults_due_date_to_fourteen_calendar_days_and_keeps_it_editable(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 30)->setTime(10, 0));
+        $driver = $this->userWithRole('driver');
+
+        $response = $this->actingAs($driver)->get(route('operational-advances.create'));
+
+        $response->assertOk()
+            ->assertSee('name="due_date"', false)
+            ->assertSee('value="2027-01-13"', false)
+            ->assertSee('data-date-picker-toggle', false)
+            ->assertDontSee('name="due_date" disabled', false);
+    }
+
     public function test_driver_can_create_submit_and_view_only_their_own_advance(): void
     {
         $driver = $this->userWithRole('driver');
@@ -53,7 +67,7 @@ class OperationalAdvanceAccessTest extends TestCase
             ->assertSee('role="region"', false)
             ->assertSee('aria-label="Daftar bon operasional, tabel lebar dapat digulir horizontal"', false)
             ->assertSee('class="relative mt-6 rounded-2xl border border-border-subtle bg-surface p-3 sm:p-4"', false)
-            ->assertSee('class="mt-8 overflow-hidden rounded-2xl border border-border-subtle bg-surface"', false);
+            ->assertSee('class="mt-6 2xl:overflow-hidden 2xl:rounded-2xl 2xl:border 2xl:border-border-subtle 2xl:bg-surface"', false);
         $this->assertDatabaseCount('cash_movements', 0);
         $this->assertDatabaseCount('transactions', 0);
     }
@@ -315,12 +329,17 @@ class OperationalAdvanceAccessTest extends TestCase
 
     private function advancePayload(CashAccount $cashAccount, array $overrides = []): array
     {
-        return array_merge([
+        $payload = [
             'purpose' => 'Kebutuhan operasional kegiatan.',
             'requested_amount' => '1000.00',
-            'planned_cash_account_id' => $cashAccount->id,
             'due_date' => '2026-12-15',
-        ], $overrides);
+        ];
+
+        if (auth()->user()?->hasRole('keuangan_sarpras')) {
+            $payload['planned_cash_account_id'] = $cashAccount->id;
+        }
+
+        return array_merge($payload, $overrides);
     }
 
     private function advanceFor(User $user): OperationalAdvance

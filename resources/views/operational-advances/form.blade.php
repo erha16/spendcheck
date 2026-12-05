@@ -29,7 +29,7 @@
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 @php($requestedAmountErrorId = 'advance-requested-amount-error')
                 <label><span class="mb-1 block text-xs font-medium text-slate-600">Nominal diminta (Rp)</span><input name="requested_amount" type="text" inputmode="decimal" data-money-input value="{{ old('requested_amount', $advance->requested_amount) }}" required @if($errors->has('requested_amount')) aria-invalid="true" aria-describedby="{{ $requestedAmountErrorId }}" @endif class="w-full rounded-xl border {{ $errors->has('requested_amount') ? 'border-danger' : 'border-slate-300' }} bg-white px-3.5 py-2.5 text-sm shadow-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500">@error('requested_amount')<span id="{{ $requestedAmountErrorId }}" role="alert" class="mt-1 block text-sm text-danger-text">{{ $message }}</span>@enderror</label>
-                <x-date-picker id="operational-advance-due-date" name="due_date" :value="old('due_date', $advance->due_date?->format('Y-m-d'))" label="Batas waktu pertanggungjawaban" />
+                <x-date-picker id="operational-advance-due-date" name="due_date" :value="old('due_date', $advance->due_date?->format('Y-m-d') ?? ($isEditing ? null : now()->addDays(14)->toDateString()))" label="Batas waktu pertanggungjawaban" />
             </div>
             <div class="grid grid-cols-1 gap-4 {{ auth()->user()->hasRole('keuangan_sarpras') ? 'sm:grid-cols-2' : '' }}">
                 @if(auth()->user()->hasRole('keuangan_sarpras'))

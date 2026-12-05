@@ -15,8 +15,17 @@
     $selectedSubcategories = $selectedCategory?->subcategories ?? collect();
     $hasSubcategories = $selectedSubcategories->isNotEmpty();
     $dateValue = old($dateKey, $item['occurred_at'] ?? now()->subDay()->format('Y-m-d\\TH:i'));
+    $dateValue = is_scalar($dateValue) ? (string) $dateValue : '';
+    $dateSummary = null;
+    if (filled($dateValue)) {
+        try {
+            $dateSummary = \Carbon\CarbonImmutable::parse($dateValue)->locale('id')->translatedFormat('d M Y');
+        } catch (\Exception) {
+            $dateSummary = null;
+        }
+    }
     $summaryMeta = collect([
-        filled($dateValue) ? \Carbon\CarbonImmutable::parse($dateValue)->locale('id')->translatedFormat('d M Y') : null,
+        $dateSummary,
         $selectedCategory?->name,
     ])->filter()->implode(' · ');
     $hasItemErrors = $errors->has($dateKey) || $errors->has($amountKey) || $errors->has($descriptionKey)

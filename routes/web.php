@@ -9,6 +9,7 @@ use App\Http\Controllers\CashflowController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FinancialReportController;
 use App\Http\Controllers\OpeningBalanceController;
+use App\Http\Controllers\OpeningBalancePageController;
 use App\Http\Controllers\OperationalAdvanceCashEventController;
 use App\Http\Controllers\OperationalAdvanceController;
 use App\Http\Controllers\ReimbursementClaimController;
@@ -35,7 +36,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
     Route::get('/reports/financial', [FinancialReportController::class, 'index'])->name('reports.financial');
-    Route::get('/reports/financial/export/{format}', [FinancialReportController::class, 'export'])->whereIn('format', ['excel', 'pdf'])->name('reports.financial.export');
+    Route::get('/reports/financial/export/{format}', [FinancialReportController::class, 'export'])->whereIn('format', ['excel', 'pdf', 'xlsx'])->name('reports.financial.export');
     Route::get('/transactions', [TransactionController::class, 'index'])->name('transactions.index');
     Route::get('/transactions/review', [TransactionController::class, 'reviewQueue'])->name('transactions.review-queue');
     Route::get('/transactions/create/{type?}', [TransactionController::class, 'create'])->whereIn('type', ['income', 'expense', 'transfer'])->name('transactions.create');
@@ -93,6 +94,9 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::get('/operational-advances/{operationalAdvance}', [OperationalAdvanceController::class, 'show'])->name('operational-advances.show');
     Route::post('/cash-accounts/opening-balances', [OpeningBalanceController::class, 'store'])->name('cash-accounts.opening-balances.store');
     Route::post('/cash-accounts/opening-balances/{openingBalanceRequest:public_id}/review', [OpeningBalanceController::class, 'review'])->name('cash-accounts.opening-balances.review');
+    Route::get('/opening-balances', [OpeningBalancePageController::class, 'index'])->name('opening-balances.index');
+    Route::post('/opening-balances', [OpeningBalancePageController::class, 'store'])->name('opening-balances.store');
+    Route::post('/opening-balances/{openingBalanceRequest:public_id}/review', [OpeningBalancePageController::class, 'review'])->name('opening-balances.review');
 
     Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::get('/users', [UserController::class, 'index'])->name('users.index');

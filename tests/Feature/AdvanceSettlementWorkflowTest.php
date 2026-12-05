@@ -391,7 +391,7 @@ class AdvanceSettlementWorkflowTest extends TestCase
                         'category_id' => '',
                     ],
                     [
-                        'occurred_at' => 'invalid-date',
+                        'occurred_at' => ['invalid-date'],
                         'amount' => '125000',
                         'description' => 'Deskripsi item kedua tetap ada',
                         'category_id' => '',
@@ -400,13 +400,13 @@ class AdvanceSettlementWorkflowTest extends TestCase
             ]);
 
         $response->assertOk()
-            ->assertSee('Periksa kembali rincian pertanggungjawaban.')
+            ->assertSee('Periksa kembali rincian belanja.')
             ->assertSee('id="settlement-item-date-0-trigger"', false)
             ->assertSee('aria-describedby="settlement-item-date-0-error"', false)
             ->assertSee('id="settlement-item-0-amount-error"', false)
             ->assertSee('id="settlement-item-1-category-error"', false)
             ->assertSee('id="settlement-item-1-attachments-error"', false)
-            ->assertSee('data-index="1"', false)
+            ->assertSee('data-item-number value="2"', false)
             ->assertSee('Deskripsi item pertama tetap ada')
             ->assertSee('Deskripsi item kedua tetap ada')
             ->assertSee('name="items[1][description]"', false)

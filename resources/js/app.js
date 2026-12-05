@@ -3,6 +3,7 @@ import { initializeTransactionSelects } from './transaction-selects.js';
 import { initializeTransactionDatePicker } from './transaction-date-picker.js';
 import { initializePasswordFeedback } from './password-feedback.js';
 import { formatMoneyField, initializeMoneyInputs, readMoneyValue } from './money-input.js';
+import { initializeFinancialReportExport } from './financial-report-export.js';
 
 initializeTransactionSelects();
 initializeMoneyInputs();
@@ -12,6 +13,7 @@ document.addEventListener('spendcheck:initialize-date-pickers', (event) => {
     initializeTransactionDatePicker(event.detail?.root ?? document);
 });
 initializePasswordFeedback();
+initializeFinancialReportExport();
 document.addEventListener('spendcheck:initialize-money-inputs', (event) => {
     event.detail?.root?.querySelectorAll('[data-money-input]').forEach(formatMoneyField);
 });

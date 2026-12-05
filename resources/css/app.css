@@ -242,6 +242,15 @@
         display: none;
     }
 
+    .app-viewport-popover[data-desktop-modal] {
+        top: 50%;
+        left: 50%;
+        width: min(30rem, calc(100vw - 2rem));
+        max-height: min(86dvh, calc(100dvh - 2rem));
+        overflow-y: auto;
+        transform: translate(-50%, -50%);
+    }
+
     .app-viewport-popover-backdrop {
         position: fixed;
         z-index: var(--z-index-popover-backdrop);

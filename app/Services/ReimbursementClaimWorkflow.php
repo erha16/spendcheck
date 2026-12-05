@@ -178,16 +178,17 @@ class ReimbursementClaimWorkflow
     public function pay(ReimbursementClaim $claim, User $actor, array $data): Transaction
     {
         return DB::transaction(function () use ($claim, $actor, $data): Transaction {
-            $existing = Transaction::query()->where('reimbursement_payment_key', $data['payment_key'])->first();
+            $existing = $this->existingPayment($data['payment_key'], $claim, $actor, expectNoReversal: true);
             if ($existing !== null) {
-                if ((int) $existing->created_by !== (int) $actor->id || (int) $existing->reimbursement_claim_id !== (int) $claim->id) {
-                    throw ValidationException::withMessages(['payment_key' => 'Kunci pembayaran sudah digunakan.']);
-                }
-
                 return $existing;
             }
 
             $lockedClaim = ReimbursementClaim::query()->lockForUpdate()->findOrFail($claim->id);
+            $existing = $this->existingPayment($data['payment_key'], $lockedClaim, $actor, lockForUpdate: true, expectNoReversal: true);
+            if ($existing !== null) {
+                return $existing;
+            }
+
             $submission = $lockedClaim->submissions()->where('status', ReimbursementClaimStatus::Approved->value)
                 ->latest('revision_number')->lockForUpdate()->first();
             if ($submission === null || ! in_array($lockedClaim->status, [ReimbursementClaimStatus::Approved->value, ReimbursementClaimStatus::PartiallyPaid->value], true)) {
@@ -278,17 +279,17 @@ class ReimbursementClaimWorkflow
     public function correctPayment(ReimbursementClaim $claim, Transaction $payment, User $actor, array $data): Transaction
     {
         return DB::transaction(function () use ($claim, $payment, $actor, $data): Transaction {
-            $existing = Transaction::query()->where('reimbursement_payment_key', $data['payment_key'])->first();
+            $existing = $this->existingPayment($data['payment_key'], $claim, $actor, $payment->id);
             if ($existing !== null) {
-                if ((int) $existing->created_by !== (int) $actor->id || (int) $existing->reimbursement_claim_id !== (int) $claim->id
-                    || (int) $existing->reversal_of_id !== (int) $payment->id) {
-                    throw ValidationException::withMessages(['payment_key' => 'Kunci koreksi sudah digunakan.']);
-                }
-
                 return $existing;
             }
 
             $lockedClaim = ReimbursementClaim::query()->lockForUpdate()->findOrFail($claim->id);
+            $existing = $this->existingPayment($data['payment_key'], $lockedClaim, $actor, $payment->id, lockForUpdate: true);
+            if ($existing !== null) {
+                return $existing;
+            }
+
             $original = Transaction::query()->lockForUpdate()->findOrFail($payment->id);
             if ((int) $original->reimbursement_claim_id !== (int) $lockedClaim->id || $original->type !== 'reimburse_pay'
                 || $original->status !== 'posted' || $original->replacements()->exists()
@@ -416,6 +417,37 @@ class ReimbursementClaimWorkflow
         }
 
         return $total;
+    }
+
+    private function existingPayment(
+        string $paymentKey,
+        ReimbursementClaim $claim,
+        User $actor,
+        ?int $reversalOfId = null,
+        bool $lockForUpdate = false,
+        bool $expectNoReversal = false,
+    ): ?Transaction {
+        $query = Transaction::query()->where('reimbursement_payment_key', $paymentKey);
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        $existing = $query->first();
+        if ($existing === null) {
+            return null;
+        }
+
+        if ((int) $existing->created_by !== (int) $actor->id
+            || (int) $existing->reimbursement_claim_id !== (int) $claim->id
+            || $existing->type !== 'reimburse_pay'
+            || ($expectNoReversal && $existing->reversal_of_id !== null)
+            || ($reversalOfId !== null && (int) $existing->reversal_of_id !== $reversalOfId)) {
+            throw ValidationException::withMessages(['payment_key' => $reversalOfId === null
+                ? 'Kunci pembayaran sudah digunakan.'
+                : 'Kunci koreksi sudah digunakan.']);
+        }
+
+        return $existing;
     }
 
     /** @param list<UploadedFile> $files */

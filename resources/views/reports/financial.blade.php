@@ -34,20 +34,7 @@
 
     <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div><p class="text-sm font-medium text-slate-500">{{ $ownAdvanceOnly ? 'Bon operasional Anda' : 'Pelaporan' }}</p><h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">{{ $ownAdvanceOnly ? 'Laporan bon dan pengeluaran Anda' : 'Laporan keuangan operasional' }}</h1><p class="mt-2 text-sm text-slate-600">{{ $ownAdvanceOnly ? 'Ringkasan realisasi belanja bon dan sisa tanggung jawab Anda.' : 'Ringkasan uang masuk, pengeluaran, dan sisa bon.' }}</p></div>
-        <details data-viewport-popover data-popover-mobile="sheet" data-popover-align="end">
-            <summary data-popover-trigger aria-label="Buka opsi ekspor laporan" aria-haspopup="dialog" aria-controls="financial-report-export" aria-expanded="false" class="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">Ekspor</summary>
-            <button type="button" data-popover-backdrop class="app-viewport-popover-backdrop" aria-label="Tutup ekspor" tabindex="-1" hidden></button>
-            <div id="financial-report-export" data-popover-panel data-mobile-sheet role="dialog" aria-labelledby="financial-report-export-title" class="app-viewport-popover" hidden>
-                <div class="mb-4 flex items-center justify-between"><h3 id="financial-report-export-title" class="text-sm font-semibold text-slate-900">Ekspor laporan</h3><button type="button" data-popover-close class="app-overlay-close" aria-label="Tutup ekspor"><x-app-icon name="close" class="size-4" /></button></div>
-                <form method="GET" action="{{ route('reports.financial.export', ['format' => 'pdf']) }}" class="space-y-4">
-                    @foreach(['date_from', 'date_to', 'person_user_id', 'category_id', 'subcategory_id', 'activity_id', 'cash_account_id', 'advance_status', 'type'] as $exportFilter)
-                        @if(filled($filters[$exportFilter] ?? null))<input type="hidden" name="{{ $exportFilter }}" value="{{ $filters[$exportFilter] }}">@endif
-                    @endforeach
-                    <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm text-slate-800"><input type="checkbox" name="include_attachments" value="1" class="mt-0.5 size-4 rounded border border-slate-300 text-brand-800 focus:ring-brand-500"><span><span class="block font-medium">Sertakan bukti transaksi</span><span class="mt-1 block text-xs leading-5 text-slate-500">Jika bukti tidak dapat digabung ke PDF, unduhan berisi laporan dan berkas asli dalam ZIP.</span></span></label>
-                    <div class="flex flex-col gap-2 sm:flex-row"><button type="submit" class="min-h-11 flex-1 rounded-xl bg-brand-800 px-4 text-sm font-semibold text-white hover:bg-brand-900">Ekspor PDF</button><button type="submit" formaction="{{ route('reports.financial.export', ['format' => 'excel']) }}" class="min-h-11 flex-1 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Ekspor Excel</button></div>
-                </form>
-            </div>
-        </details>
+        @include('reports.partials.export-dialog')
     </div>
 
     <form id="financial-report-filter-form" method="GET" action="{{ route('reports.financial') }}" data-custom-selects data-custom-date-pickers class="relative mt-6 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">

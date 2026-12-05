@@ -79,7 +79,7 @@ class OperationalAdvanceDisbursementTest extends TestCase
         $transaction = Transaction::query()->where('operational_advance_id', $advance->id)->firstOrFail();
         $this->get(route('operational-advances.show', $advance))
             ->assertOk()
-            ->assertSee('Informasi pencairan')
+            ->assertSee('Dana sudah dicairkan')
             ->assertSee($transaction->number)
             ->assertSee($account->name);
 
@@ -317,7 +317,7 @@ class OperationalAdvanceDisbursementTest extends TestCase
         $original = Transaction::query()->where('operational_advance_id', $advance->id)->firstOrFail();
         $this->get(route('operational-advances.show', $advance))
             ->assertOk()
-            ->assertSee('Koreksi pencairan');
+            ->assertSee('Perbaiki pencairan');
         $this->get(route('transactions.show', $original))
             ->assertOk()
             ->assertDontSee('Koreksi transaksi');

@@ -1,6 +1,6 @@
 # SpendCheck Phase 3A — Rancangan Final
 
-Status: **Rancangan untuk review; belum diimplementasikan.**
+Status implementasi: **Komponen inti Phase 3A tersedia di repository.** Keputusan bisnis final BA-01 sampai BA-06 dicatat pada §11; status verifikasi teknis dan UAT tetap terpisah dan dapat dilihat di register keputusan bisnis serta laporan finalisasi MVP.
 
 Dokumen ini menggabungkan batas Phase 3A dan keputusan kebijakan final. Rancangan database dan alur teknis adalah rekomendasi implementasi; keputusan organisasi yang belum diberikan ditandai **Terbuka** dan tidak dianggap sebagai kebijakan.
 
@@ -132,14 +132,13 @@ Semua tabel memakai PK bigint, timestamps jika sesuai, FK dengan `RESTRICT` untu
 4. Persetujuan dan pembuatan satu movement `opening_balance/in` berlangsung atomik. Persetujuan ulang tidak menghasilkan movement tambahan.
 5. Koreksi saldo awal yang telah disetujui memakai reversal/correction workflow, tidak mengedit movement langsung.
 
-### Koreksi dan periode final
+### Koreksi reversal dan lintas periode
 
 1. Posted tidak boleh diubah/dihapus langsung.
 2. Pemegang `transactions.correct` mengajukan alasan serta nilai replacement. Simpan before/after di revision append-only.
 3. Dalam transaksi DB dengan lock, buat movement reversal untuk movement lama, transaksi replacement bernomor baru, movement replacement, dan audit log; tandai transaksi asli reversed. Jika satu langkah gagal, rollback semua.
 4. Jangan menghapus movement lama: histori saldo tetap dapat direkonstruksi.
-5. **Periode laporan final:** jangan menulis ulang atau mengubah angka periode yang sudah ditutup. Rekomendasi: koreksi harus diposting sebagai reversal dan replacement bertanggal pada periode terbuka saat ini, sambil menyimpan tanggal/nilai asli dan referensi periode asal. Pengaruh ke saldo berjalan tetap terlihat; laporan periode tertutup memakai snapshot/finalization yang immutable dan menampilkan koreksi kemudian sebagai penyesuaian periode berjalan.
-6. Perlu keputusan bisnis: siapa yang membuka/menutup periode, definisi periode (bulanan/tahun fiskal), apakah koreksi lintas periode memerlukan persetujuan Kepala Sarpras/divisi lain, dan bagaimana laporan restatement ditampilkan. Sampai diputuskan, koreksi lintas periode harus ditahan untuk review manual, bukan mengasumsikan aturan.
+5. **Periode laporan:** sesuai keputusan BA-01, tutup buku ditunda ke pengembangan berikutnya, laporan MVP tetap dinamis, dan koreksi lintas periode boleh dilakukan melalui reversal/replacement. Histori asli tetap tersimpan dan perubahan dapat diaudit.
 
 ## 6. Cashflow dan saldo rekening
 
@@ -165,7 +164,7 @@ Permission minimum:
 - `cash_accounts.opening_balance.propose`
 - `cash_accounts.opening_balance.approve`
 
-Makna permission finansial final: posting hanya Keuangan Sarpras; Divisi Keuangan read-only; Petugas Sarpras hanya draft expense; Admin System tidak otomatis finansial. Matriks berikut menerapkan keputusan itu dan memisahkan usulan yang masih perlu review.
+Makna permission finansial final: posting hanya Keuangan Sarpras; Divisi Keuangan read-only; Petugas Sarpras hanya dapat melihat transaksi miliknya dan membuat draft expense sesuai scope; Admin System tidak otomatis finansial. Koreksi transaksi oleh Keuangan Sarpras, termasuk transaksi sendiri, tidak memerlukan approval Kepala Sarpras tetapi wajib beralasan dan diaudit.
 
 | Role | Lihat transaksi | Buat income draft | Buat expense draft | Buat transfer draft | Cashflow | Posting | Koreksi | Ajukan saldo awal | Setujui saldo awal |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -176,8 +175,8 @@ Makna permission finansial final: posting hanya Keuangan Sarpras; Divisi Keuanga
 | `kepala_sarpras` | Lihat | — | — | — | Lihat | — | — | — | Setujui |
 | `divisi_keuangan` | Lihat dan periksa | — | — | — | Lihat | — | — | — | — |
 
-- `*` Petugas Sarpras melihat transaksi yang dibuatnya atau unit yang menjadi tanggung jawabnya hanya jika scoping akses disepakati dan diterapkan. Tanpa kebijakan organisasi untuk unit scope, jangan menganggap akses global.
-- `**` Koreksi berada pada `keuangan_sarpras` sebagai rekomendasi berdasarkan kewenangan posting. Perlu review apakah koreksi harus memerlukan persetujuan Kepala Sarpras. Persetujuan saldo awal Kepala Sarpras adalah final; jangan menganggap persetujuan itu otomatis berlaku untuk koreksi transaksi.
+- `*` Petugas Sarpras hanya melihat transaksi yang menjadi miliknya; jangan perluas scope ke seluruh unit.
+- `**` Keuangan Sarpras dapat mengoreksi transaksi sendiri tanpa approval Kepala Sarpras; alasan dan audit trail wajib. Persetujuan saldo awal tetap merupakan kewenangan terpisah milik Kepala Sarpras.
 - `divisi_keuangan` tidak memperoleh permission write apa pun. “Memeriksa” berarti membaca detail, dokumen yang berhak diakses, dan histori/audit terkait; tidak mengubah status atau data.
 - Implementasi Gate harus memeriksa permission backend pada seluruh route dan action. UI menyembunyikan aksi saja tidak cukup.
 
@@ -195,8 +194,8 @@ Makna permission finansial final: posting hanya Keuangan Sarpras; Divisi Keuanga
 
 ## 9. Daftar Feature Test
 
-1. Role/permission: 403 untuk create/post/correct oleh Admin System, Driver, Kepala, Divisi Keuangan, dan Petugas yang tidak diizinkan; Divisi hanya read/check; Keuangan dapat post; Petugas hanya expense draft.
-2. Scope Petugas: tidak dapat melihat/mengubah draft pengguna/unit lain bila scoping ditetapkan.
+1. Role/permission: 403 untuk create/post/correct oleh Admin System, Driver, Kepala, Divisi Keuangan, dan Petugas yang tidak diizinkan; Divisi hanya read; Keuangan dapat post/correct; Petugas hanya expense draft dan objek miliknya.
+2. Scope Petugas: tidak dapat melihat atau mengubah transaksi milik pengguna lain maupun transaksi tanpa ownership yang sesuai.
 3. Create draft income/expense/transfer; master nonaktif dan relasi subkategori-kategori tidak valid ditolak.
 4. Nominal nol/negatif, presisi/overflow tidak valid; nilai total manipulasi client diabaikan.
 5. Subtotal item dan total transaksi dihitung server-side dengan decimal arithmetic.
@@ -206,10 +205,10 @@ Makna permission finansial final: posting hanya Keuangan Sarpras; Divisi Keuanga
 9. Transfer akun sama ditolak; dua movement atomik; kegagalan salah satu menyebabkan rollback; transfer tidak mengubah total operasional income/expense.
 10. Pengulangan request/posting tidak menggandakan transaksi atau movement.
 11. Posted tidak dapat diedit/dihapus langsung; endpoint mengembalikan status penolakan yang konsisten.
-12. Saldo awal pending/rejected tidak mengubah saldo; approval Kepala membuat tepat satu movement; non-Kepala ditolak; pemohon sendiri tidak dapat menyetujui jika aturan kontrol diri disetujui.
+12. Saldo awal pending/rejected tidak mengubah saldo; approval Kepala membuat tepat satu movement; non-Kepala ditolak; pemohon sendiri tidak dapat menyetujui.
 13. Attachment memvalidasi MIME, ukuran, authorization upload/download, path privat, dan metadata audit.
 14. Koreksi memerlukan alasan, membuat revision, reversal, replacement, dan audit; histori lama tetap utuh.
-15. Periode final tidak berubah oleh koreksi; koreksi ditanggal efektif sesuai kebijakan periode; perubahan melewati periode tertutup ditolak/ditahan sesuai keputusan yang disetujui.
+15. Laporan MVP dinamis; koreksi lintas periode diperbolehkan melalui reversal/replacement dengan alasan dan audit, tanpa mengubah histori transaksi asli.
 16. Regressi seluruh feature test Phase 1/2.
 17. Test menggunakan SQLite in-memory terpisah; locking/concurrency wajib tambahan pada MySQL CI karena SQLite tidak membuktikan semantik row lock MySQL.
 
@@ -218,28 +217,28 @@ Makna permission finansial final: posting hanya Keuangan Sarpras; Divisi Keuanga
 1. **Phase 3A.1 — Domain dan ledger:** tabel/domain transaksi, item, movements, saldo awal-request, nomor unik, saldo ledger, posting atomik/idempotent.
 2. **Phase 3A.2 — Pemasukan dan pengeluaran:** draft, validasi master, perhitungan, vendor, lampiran privat, posting hanya Keuangan Sarpras; expense draft Petugas sesuai scope.
 3. **Phase 3A.3 — Transfer dan cashflow:** pasangan movement transfer atomik, saldo akun, cashflow dan filter.
-4. **Phase 3A.4 — Koreksi dan audit:** reversal/replacement, histori immutable, periode final, koreksi lintas periode sesuai persetujuan.
+4. **Phase 3A.4 — Koreksi dan audit:** reversal/replacement, histori immutable, koreksi lintas periode; tutup buku ditunda ke pengembangan berikutnya.
 5. **Phase 3A.5 — Hardening dan regression testing:** matriks permission, scoping, concurrency MySQL, keamanan attachment, audit dan regresi Phase 1/2.
 
-## 11. Keputusan teknis/organisasi yang masih terbuka
+## 11. Keputusan final pemilik bisnis
 
-### Perlu persetujuan kebijakan
+Pada 2 Desember 2026 (Asia/Jakarta), pemilik kebutuhan sistem menyetujui keputusan berikut untuk MVP. Status persetujuan kebijakan dipisahkan dari hasil verifikasi implementasi pada [register keputusan bisnis](docs/BUSINESS_DECISION_REGISTER.md):
 
-- Apakah koreksi transaksi posted memerlukan approval Kepala Sarpras sebelum reversal/replacement diposting.
-- Definisi periode laporan, penutupan/finalisasi, pemilik fungsi close/reopen, serta perlakuan laporan dan koreksi lintas periode.
-- Scope data Petugas Sarpras: transaksi pribadi, unit kerja, atau seluruh draft; keputusan ini menentukan authorization dan query scoping.
-- Apakah Kepala Sarpras dan Divisi Keuangan boleh melihat seluruh lampiran atau ada batas akses dokumen.
-- Aturan saldo negatif/overdraft, limit transaksi, dan approval berjenjang berdasarkan nominal.
-- Apakah income harus selalu memiliki item, atau boleh satu nominal tanpa rincian.
-- Siapa yang mengotorisasi/menginput saldo awal jika Keuangan Sarpras mengajukan dan Kepala menyetujui; siapa pengganti approver saat Kepala menjadi pemohon.
-- Apakah `keuangan_sarpras` boleh mengoreksi transaksi yang dibuatnya sendiri, atau perlu separation of duties.
+- Tutup buku ditunda; laporan tetap dinamis dan koreksi lintas periode memakai reversal/replacement.
+- Keuangan Sarpras boleh mengoreksi transaksi sendiri tanpa approval Kepala Sarpras; alasan dan audit trail wajib.
+- Petugas hanya mengakses transaksi miliknya; Kepala Sarpras dan Divisi Keuangan membaca transaksi/bukti sesuai kewenangan dengan object-level authorization.
+- Tidak ada batas nominal bisnis. Override saldo negatif hanya oleh Keuangan Sarpras dengan alasan dan audit trail; validasi nominal dan batas teknis tipe data tetap berlaku.
+- Saldo awal diajukan Keuangan Sarpras dan disetujui/ditolak Kepala Sarpras. Self-approval dilarang; tidak ada fallback approver di MVP, sehingga permintaan tetap pending jika approver tidak tersedia.
+- Rincian item pemasukan opsional.
 
 ### Rekomendasi teknis, bukan kebijakan
 
 - Gunakan transaksi DB, row lock, idempotency key, FK restrict, unique number, movement ledger append-only, file privat, checksum, dan decimal arithmetic.
 - Hindari saldo terdenormalisasi sebagai sumber kebenaran; cache hanya proyeksi yang dapat dibangun ulang.
-- Pencatatan replacement untuk koreksi lintas periode dilakukan pada periode terbuka dan tidak menulis ulang periode final; implementasi perlu menunggu keputusan definisi periode.
+- Pencatatan replacement untuk koreksi lintas periode mengikuti keputusan di atas; laporan MVP tetap dinamis dan histori dikoreksi melalui reversal/replacement.
 
-## 12. Batas implementasi
+## 12. Status implementasi dan batas
 
-Dokumen ini hanya rancangan. Tidak ada migration, model, controller, service, request, middleware, route, view, frontend, seeder, database, `.env`, commit, atau push yang diubah/dijalankan. Implementasi Phase 3A menunggu instruksi persetujuan terpisah dan penyelesaian keputusan terbuka yang berdampak pada aturan bisnis.
+Implementasi repository mencakup model dan migration ledger, workflow transaksi, cash movement, transfer, saldo awal, koreksi reversal/replacement, cashflow, permission, audit, lampiran privat, dan test pendukung. Kehadiran kode atau test tidak dengan sendirinya membuktikan semua test lulus atau seluruh kebijakan sudah disetujui.
+
+Halaman pengelolaan saldo awal tersedia melalui route opening-balances; persetujuan membuat movement lewat layanan workflow. Mekanisme finalisasi/tutup periode belum tersedia sesuai BA-01. Keputusan bisnis BA-01 sampai BA-06 sudah disetujui; verifikasi teknis dan UAT dicatat terpisah di [register keputusan bisnis](docs/BUSINESS_DECISION_REGISTER.md).

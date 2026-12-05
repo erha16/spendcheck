@@ -32,7 +32,14 @@ class OpeningBalanceWorkflowTest extends TestCase
             'reason' => 'Saldo per awal periode.',
         ]);
 
-        $response->assertCreated()->assertJsonPath('data.status', 'pending');
+        $response->assertCreated()
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.public_id', OpeningBalanceRequest::query()->sole()->public_id)
+            ->assertJsonPath('data.cash_account_name', $cashAccount->name)
+            ->assertJsonMissingPath('data.id')
+            ->assertJsonMissingPath('data.cash_account_id')
+            ->assertJsonMissingPath('data.proposed_by')
+            ->assertJsonMissingPath('data.reviewed_by');
         $this->assertSame('0.00', $cashAccount->ledgerBalance());
         $this->assertDatabaseCount('cash_movements', 0);
         $this->assertDatabaseHas('audit_logs', ['action' => 'opening_balance_proposed']);
@@ -70,7 +77,12 @@ class OpeningBalanceWorkflowTest extends TestCase
         $this->actingAs($headUser)->postJson(route('cash-accounts.opening-balances.review', $openingBalanceRequest->public_id), [
             'decision' => 'rejected',
             'review_notes' => 'Bukti perlu diperbaiki.',
-        ])->assertOk()->assertJsonPath('data.status', 'rejected');
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'rejected')
+            ->assertJsonMissingPath('data.id')
+            ->assertJsonMissingPath('data.cash_account_id')
+            ->assertJsonMissingPath('data.proposed_by')
+            ->assertJsonMissingPath('data.reviewed_by');
 
         $this->assertDatabaseCount('cash_movements', 0);
         $this->assertDatabaseHas('audit_logs', ['action' => 'opening_balance_rejected']);

@@ -87,7 +87,7 @@ class CashflowTest extends TestCase
         $finance = $this->userWithRole('keuangan_sarpras');
         $account = CashAccount::factory()->create();
         $previousMonth = now()->startOfMonth()->subDay()->setTime(8, 0);
-        $currentMonth = now()->startOfMonth()->setTime(9, 0);
+        $currentMonth = now()->setTime(9, 0);
         $this->movement($finance, $account, null, 'income', 'in', '10.00', $previousMonth->toDateTimeString());
         $this->movement($finance, $account, null, 'income', 'in', '20.00', $currentMonth->toDateTimeString());
 
@@ -207,8 +207,8 @@ class CashflowTest extends TestCase
         $this->movement($finance, $account, null, 'opening_balance', 'in', '25.00', '2026-05-01 08:00:00');
 
         $this->actingAs($finance)->getJson(route('cashflow.index'))->assertOk()->assertJson([
-            ['id' => $account->id, 'name' => 'Kas JSON', 'balance' => '25.00'],
-        ]);
+            ['name' => 'Kas JSON', 'balance' => '25.00'],
+        ])->assertJsonMissingPath('0.id');
     }
 
     private function transferTransaction(User $creator, CashAccount $source, CashAccount $destination, string $occurredAt, string $amount): Transaction
